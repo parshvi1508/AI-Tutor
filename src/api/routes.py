@@ -1,7 +1,6 @@
 import asyncio
 import logging
 import tempfile
-import time
 from pathlib import Path
 from uuid import UUID
 
@@ -11,6 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, FastAPI, File, Form, Request, Up
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from prometheus_fastapi_instrumentator import Instrumentator
 
 from src.api.deps import (
     compute_sha256,
@@ -43,8 +43,6 @@ origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"])
 app.add_middleware(ErrorHandlerMiddleware)
 app.add_middleware(RequestIdMiddleware)
-
-from prometheus_fastapi_instrumentator import Instrumentator
 
 Instrumentator().instrument(app).expose(app, endpoint="/metrics")
 
