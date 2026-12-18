@@ -23,6 +23,7 @@ class RetrievalResult:
     keyword_score: float
     rrf_score: float
     token_count: int
+    cross_encoder_score: float = 0.0
 
 
 def _normalize_query(query: str) -> str:
@@ -105,6 +106,7 @@ async def hybrid_search(
     embedder: Embedder,
     top_k: int = 10,
     token_budget: int = 3000,
+    cross_encoder: object | None = None,
 ) -> list[RetrievalResult]:
     normalized = _normalize_query(query)
 
@@ -131,7 +133,19 @@ async def hybrid_search(
     )
 
     fused = reciprocal_rank_fusion(semantic_results, keyword_results)
-    fused = fused[:top_k]
+
+    if cross_encoder is not None:
+        top_candidates = fused[:20]
+        fused = await loop.run_in_executor(
+            thread_pool,
+            cross_encoder.rerank_sync,
+            query,
+            top_candidates,
+            top_k,
+        )
+    else:
+        fused = fused[:top_k]
+
     fused = enforce_token_budget(fused, token_budget)
 
     return fused

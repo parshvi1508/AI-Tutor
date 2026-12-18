@@ -1,0 +1,212 @@
+import { Send } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { useParams } from 'react-router-dom'
+import { type ChatMessage, MessageBubble } from '../components/MessageBubble'
+import { VoiceButton } from '../components/VoiceButton'
+import type { Citation } from '../lib/types'
+
+function sessionKeyFor(docId: string) {
+  return `chat_session_${docId}`
+}
+
+function getOrCreateSessionId(docId: string): string {
+  const key = sessionKeyFor(docId)
+  let id = localStorage.getItem(key)
+  if (!id) {
+    id = crypto.randomUUID()
+    localStorage.setItem(key, id)
+  }
+  return id
+}
+
+export function ChatPage() {
+  const { documentId } = useParams<{ documentId: string }>()
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [input, setInput] = useState('')
+  const [pendingTranscript, setPendingTranscript] = useState<string | null>(null)
+  const [sending, setSending] = useState(false)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const sessionId = useRef<string>('')
+
+  useEffect(() => {
+    if (documentId) sessionId.current = getOrCreateSessionId(documentId)
+    setMessages([])
+  }, [documentId])
+
+  useEffect(() => {
+    scrollRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages])
+
+  async function sendQuery(query: string) {
+    if (!documentId || !query.trim() || sending) return
+    setSending(true)
+    setInput('')
+
+    const userMsg: ChatMessage = { id: crypto.randomUUID(), role: 'user', text: query }
+    const assistantId = crypto.randomUUID()
+    const assistantMsg: ChatMessage = {
+      id: assistantId,
+      role: 'assistant',
+      text: '',
+      streaming: true,
+    }
+    setMessages(prev => [...prev, userMsg, assistantMsg])
+
+    try {
+      const token = (() => {
+        const raw = localStorage.getItem('auth')
+        if (!raw) return null
+        try { return JSON.parse(raw).access_token } catch { return null }
+      })()
+
+      const res = await fetch('/v1/query/stream', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          document_id: documentId,
+          query,
+          session_id: sessionId.current,
+        }),
+      })
+
+      if (!res.ok || !res.body) throw new Error('Stream request failed')
+
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let answerText = ''
+      const citations: Citation[] = []
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+
+        const blocks = buffer.split('\n\n')
+        buffer = blocks.pop() || ''
+
+        for (const block of blocks) {
+          const eventMatch = block.match(/^event:\s*(.+)$/m)
+          const dataMatch = block.match(/^data:\s*(.+)$/m)
+          if (!eventMatch || !dataMatch) continue
+
+          const eventType = eventMatch[1].trim()
+          let payload: Record<string, unknown>
+          try {
+            payload = JSON.parse(dataMatch[1])
+          } catch {
+            continue
+          }
+
+          if (eventType === 'llm_chunk') {
+            answerText += (payload.text as string) || ''
+            setMessages(prev =>
+              prev.map(m => (m.id === assistantId ? { ...m, text: answerText } : m)),
+            )
+          } else if (eventType === 'citation') {
+            citations.push(payload as unknown as Citation)
+            setMessages(prev =>
+              prev.map(m => (m.id === assistantId ? { ...m, citations: [...citations] } : m)),
+            )
+          } else if (eventType === 'error') {
+            answerText = (payload.message as string) || 'Something went wrong.'
+            setMessages(prev =>
+              prev.map(m => (m.id === assistantId ? { ...m, text: answerText, streaming: false } : m)),
+            )
+          } else if (eventType === 'done') {
+            setMessages(prev =>
+              prev.map(m => (m.id === assistantId ? { ...m, streaming: false } : m)),
+            )
+          }
+        }
+      }
+    } catch {
+      setMessages(prev =>
+        prev.map(m =>
+          m.id === assistantId
+            ? { ...m, text: 'Failed to get a response. Please try again.', streaming: false }
+            : m,
+        ),
+      )
+    } finally {
+      setSending(false)
+    }
+  }
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    sendQuery(input)
+  }
+
+  return (
+    <div className="mx-auto flex h-full max-w-3xl flex-col">
+      {/* Messages */}
+      <div className="flex-1 space-y-4 overflow-y-auto p-6">
+        {messages.length === 0 && (
+          <div className="flex h-full items-center justify-center text-center text-slate-400">
+            <div>
+              <p className="text-sm">Ask a question about this textbook to get started.</p>
+            </div>
+          </div>
+        )}
+        {messages.map(m => (
+          <MessageBubble key={m.id} message={m} onFollowUpClick={sendQuery} />
+        ))}
+        <div ref={scrollRef} />
+      </div>
+
+      {/* Transcript correction */}
+      {pendingTranscript !== null && (
+        <div className="mx-6 mb-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+          <p className="mb-2 text-xs font-medium text-amber-700">Review your question before sending:</p>
+          <textarea
+            value={pendingTranscript}
+            onChange={e => setPendingTranscript(e.target.value)}
+            className="w-full rounded-md border border-amber-200 bg-white p-2 text-sm outline-none focus:ring-2 focus:ring-amber-300"
+            rows={2}
+          />
+          <div className="mt-2 flex justify-end gap-2">
+            <button
+              onClick={() => setPendingTranscript(null)}
+              className="rounded-md px-3 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={() => {
+                const q = pendingTranscript
+                setPendingTranscript(null)
+                sendQuery(q)
+              }}
+              className="rounded-md bg-amber-500 px-3 py-1 text-xs font-medium text-white hover:bg-amber-600"
+            >
+              Send
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Input bar */}
+      <form onSubmit={handleSubmit} className="flex items-center gap-2 border-t border-slate-200 bg-white p-4">
+        <VoiceButton onTranscript={text => setPendingTranscript(text)} />
+        <input
+          value={input}
+          onChange={e => setInput(e.target.value)}
+          placeholder="Ask a question about this textbook..."
+          disabled={sending}
+          className="flex-1 rounded-full border border-slate-300 px-4 py-2.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:bg-slate-50"
+        />
+        <button
+          type="submit"
+          disabled={sending || !input.trim()}
+          className="flex h-10 w-10 items-center justify-center rounded-full bg-indigo-500 text-white transition hover:bg-indigo-600 disabled:opacity-40"
+        >
+          <Send className="h-4 w-4" />
+        </button>
+      </form>
+    </div>
+  )
+}

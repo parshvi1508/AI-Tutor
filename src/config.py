@@ -32,5 +32,10 @@ class Settings(BaseSettings):
 
     CORS_ORIGINS: str = "*"
 
+    CROSS_ENCODER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    CROSS_ENCODER_ENABLED: bool = True
+
+    OTEL_EXPORTER_OTLP_ENDPOINT: str = ""
+
 
 settings = Settings()  # type: ignore[call-arg]

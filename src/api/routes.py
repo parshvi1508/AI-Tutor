@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import tempfile
+import time
 from pathlib import Path
 from uuid import UUID
 
@@ -8,11 +9,12 @@ import asyncpg
 import redis.asyncio as aioredis
 from fastapi import APIRouter, BackgroundTasks, FastAPI, File, Form, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from src.api.deps import (
     compute_sha256,
+    get_cross_encoder,
     get_embedder,
     get_llm_client,
     get_stt,
@@ -42,11 +44,18 @@ app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["*"], a
 app.add_middleware(ErrorHandlerMiddleware)
 app.add_middleware(RequestIdMiddleware)
 
+from prometheus_fastapi_instrumentator import Instrumentator
+
+Instrumentator().instrument(app).expose(app, endpoint="/metrics")
+
 v1 = APIRouter(prefix="/v1")
 
 
 @app.on_event("startup")
 async def startup():
+    from src.observability.logging import setup_logging
+
+    setup_logging()
     state.pool = await create_pool()
     await run_migrations(state.pool)
     await reset_stale_processing(state.pool)
@@ -413,7 +422,11 @@ async def query_textbook(request: Request, body: QueryRequest):
     from src.retrieval.searcher import hybrid_search
 
     embedder = get_embedder()
-    chunks = await hybrid_search(retrieval_query, body.document_id, pool, embedder, body.top_k)
+    cross_encoder = get_cross_encoder()
+    chunks = await hybrid_search(
+        retrieval_query, body.document_id, pool, embedder, body.top_k,
+        cross_encoder=cross_encoder,
+    )
 
     if not chunks:
         return {
@@ -444,6 +457,72 @@ async def query_textbook(request: Request, body: QueryRequest):
         return JSONResponse(
             {"error": "llm_unavailable", "message": "LLM service temporarily unavailable"}, status_code=503
         )
+
+
+# ── Streaming Query ────────────────────────────────────────
+
+
+@v1.post("/query/stream")
+async def query_stream(request: Request, body: QueryRequest):
+    pool = await _get_pool_or_503()
+    redis_client = await _get_redis_or_503()
+
+    user = get_current_user(request)
+
+    allowed, retry_after = await check_rate_limit(
+        redis_client, rate_limit_key(request, "query"), settings.RATE_LIMIT_QUERIES
+    )
+    if not allowed:
+        return JSONResponse(
+            {"error": "rate_limited", "message": "Too many requests", "retry_after": retry_after},
+            status_code=429,
+        )
+
+    doc = await pool.fetchrow(
+        "SELECT processing_status, owner_id FROM documents WHERE document_id = $1",
+        body.document_id,
+    )
+    if not doc:
+        return JSONResponse({"error": "document_not_found", "message": "Document not found"}, status_code=404)
+    if doc["processing_status"] != "completed":
+        return JSONResponse({"error": "document_not_found", "message": "Document not yet processed"}, status_code=404)
+
+    if user and doc["owner_id"] and doc["owner_id"] != user.user_id:
+        return JSONResponse({"error": "forbidden", "message": "Not your document"}, status_code=403)
+
+    from src.tutor.session import get_session_history
+
+    history: list[dict[str, str]] = []
+    if body.session_id:
+        history = await get_session_history(redis_client, body.session_id)
+
+    retrieval_query = body.query
+    if history:
+        from src.tutor.rewriter import rewrite_follow_up
+
+        llm_client = get_llm_client()
+        retrieval_query = await rewrite_follow_up(body.query, history, llm_client)
+
+    from src.retrieval.searcher import hybrid_search
+
+    embedder = get_embedder()
+    cross_encoder = get_cross_encoder()
+
+    async def event_generator():
+        yield "event: retrieval_start\ndata: {}\n\n"
+
+        chunks = await hybrid_search(
+            retrieval_query, body.document_id, pool, embedder, body.top_k,
+            cross_encoder=cross_encoder,
+        )
+
+        from src.tutor.streamer import stream_response
+
+        llm_client = get_llm_client()
+        async for event in stream_response(body.query, chunks, llm_client, history):
+            yield event
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
 # ── Voice ────────────────────────────────────────────────

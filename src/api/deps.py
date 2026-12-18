@@ -27,6 +27,7 @@ class AppState:
     embedder: Embedder | None = None
     stt: SpeechToText | None = None
     tts: TextToSpeech | None = None
+    cross_encoder: object | None = None
 
 
 state = AppState()
@@ -69,6 +70,16 @@ def get_tts() -> TextToSpeech:
     if state.tts is None:
         state.tts = TextToSpeech()
     return state.tts
+
+
+def get_cross_encoder():
+    if not settings.CROSS_ENCODER_ENABLED:
+        return None
+    if state.cross_encoder is None:
+        from src.retrieval.reranker import CrossEncoderReranker
+
+        state.cross_encoder = CrossEncoderReranker(settings.CROSS_ENCODER_MODEL)
+    return state.cross_encoder
 
 
 def compute_sha256(file_path: Path) -> str:

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from src.retrieval.searcher import RetrievalResult
+
+logger = logging.getLogger(__name__)
 
 RRF_K = 60
 
@@ -44,3 +47,33 @@ def reciprocal_rank_fusion(
 def _merge_scores(semantic: RetrievalResult, keyword: RetrievalResult) -> RetrievalResult:
     semantic.keyword_score = keyword.keyword_score
     return semantic
+
+
+class CrossEncoderReranker:
+    def __init__(self, model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"):
+        self._model_name = model_name
+        self._model = None
+
+    def _load_model(self) -> None:
+        if self._model is not None:
+            return
+        from sentence_transformers import CrossEncoder
+
+        logger.info("Loading cross-encoder: %s", self._model_name)
+        self._model = CrossEncoder(self._model_name)
+
+    def rerank_sync(
+        self,
+        query: str,
+        results: list[RetrievalResult],
+        top_k: int = 10,
+    ) -> list[RetrievalResult]:
+        if not results:
+            return []
+        self._load_model()
+        pairs = [(query, r.content) for r in results]
+        scores = self._model.predict(pairs)
+        for i, r in enumerate(results):
+            r.cross_encoder_score = float(scores[i])
+        ranked = sorted(results, key=lambda r: -r.cross_encoder_score)
+        return ranked[:top_k]
