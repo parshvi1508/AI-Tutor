@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 from uuid import UUID
 
 from jose import JWTError, jwt
@@ -17,7 +18,7 @@ def create_access_token(user_id: UUID, role: str) -> str:
         "type": TOKEN_TYPE_ACCESS,
         "exp": expire,
     }
-    return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+    return cast(str, jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM))
 
 
 def create_refresh_token(user_id: UUID) -> str:
@@ -27,11 +28,11 @@ def create_refresh_token(user_id: UUID) -> str:
         "type": TOKEN_TYPE_REFRESH,
         "exp": expire,
     }
-    return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+    return cast(str, jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM))
 
 
 def decode_token(token: str) -> dict:
     try:
-        return jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
+        return cast(dict[str, Any], jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM]))
     except JWTError as err:
         raise ValueError("Invalid or expired token") from err

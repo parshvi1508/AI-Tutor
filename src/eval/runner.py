@@ -2,12 +2,12 @@
 
 Usage: python -m src.eval.runner --dataset eval/retrieval_test.json
 """
+
 from __future__ import annotations
 
 import argparse
 import asyncio
 import json
-import sys
 from pathlib import Path
 from uuid import UUID
 
@@ -34,14 +34,20 @@ async def run_evaluation(dataset_path: str, db_url: str) -> dict:
     for q in questions:
         doc_id = UUID(q["document_id"])
         results = await hybrid_search(
-            q["query"], doc_id, pool, embedder, top_k=20,
+            q["query"],
+            doc_id,
+            pool,
+            embedder,
+            top_k=20,
         )
         retrieved_ids = [str(r.chunk_id) for r in results]
-        eval_queries.append({
-            "query": q["query"],
-            "retrieved_ids": retrieved_ids,
-            "relevant_ids": q["relevant_chunk_ids"],
-        })
+        eval_queries.append(
+            {
+                "query": q["query"],
+                "retrieved_ids": retrieved_ids,
+                "relevant_ids": q["relevant_chunk_ids"],
+            }
+        )
 
     await pool.close()
 

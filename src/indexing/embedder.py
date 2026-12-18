@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 
 import numpy as np
 
@@ -10,7 +11,7 @@ BATCH_SIZE = 64
 class Embedder:
     def __init__(self, model_name: str = "all-MiniLM-L6-v2"):
         self._model_name = model_name
-        self._model = None
+        self._model: Any = None
 
     def _load_model(self):
         if self._model is not None:
