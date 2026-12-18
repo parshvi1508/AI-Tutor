@@ -29,19 +29,21 @@ async def rewrite_follow_up(
         return question
 
     history_text = "\n".join(
-        f"{'Student' if m['role'] == 'user' else 'Tutor'}: {m['content'][:200]}"
-        for m in history[-6:]
+        f"{'Student' if m['role'] == 'user' else 'Tutor'}: {m['content'][:200]}" for m in history[-6:]
     )
 
     try:
         completion = await llm_client.chat.completions.create(
             model=settings.LLM_MODEL,
-            messages=[{
-                "role": "user",
-                "content": REWRITE_PROMPT.format(
-                    history=history_text, question=question,
-                ),
-            }],
+            messages=[
+                {
+                    "role": "user",
+                    "content": REWRITE_PROMPT.format(
+                        history=history_text,
+                        question=question,
+                    ),
+                }
+            ],
             max_tokens=MAX_REWRITE_TOKENS,
             temperature=0.0,
             timeout=10.0,

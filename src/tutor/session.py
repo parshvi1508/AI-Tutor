@@ -11,7 +11,8 @@ MAX_HISTORY = 10
 
 
 async def get_session_history(
-    redis_client: aioredis.Redis, session_id: str,
+    redis_client: aioredis.Redis,
+    session_id: str,
 ) -> list[dict[str, str]]:
     key = f"{SESSION_PREFIX}{session_id}"
     try:

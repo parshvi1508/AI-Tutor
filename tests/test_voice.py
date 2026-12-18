@@ -34,6 +34,7 @@ class TestTTSFallback:
     @pytest.mark.asyncio
     async def test_fallback_always_returns_text(self):
         from src.voice.fallback import voice_response
+
         tts = TextToSpeech()
         vr = await voice_response("Hello world", tts)
         assert isinstance(vr, VoiceResponse)
@@ -44,6 +45,7 @@ class TestTTSFallback:
 class TestSTTValidation:
     def test_unsupported_extension(self):
         from pathlib import Path
+
         from src.voice.stt import SpeechToText
 
         stt = SpeechToText.__new__(SpeechToText)
@@ -56,6 +58,7 @@ class TestSTTValidation:
     def test_bad_extension(self):
         import tempfile
         from pathlib import Path
+
         from src.voice.stt import SpeechToText
 
         stt = SpeechToText.__new__(SpeechToText)

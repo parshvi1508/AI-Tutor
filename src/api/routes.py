@@ -26,7 +26,7 @@ from src.api.middleware import (
     check_rate_limit,
     rate_limit_key,
 )
-from src.auth.dependencies import AuthUser, get_current_user, require_auth
+from src.auth.dependencies import get_current_user, require_auth
 from src.config import settings
 from src.db import create_pool, reset_stale_processing, run_migrations
 from src.models.query import QueryRequest
@@ -64,6 +64,7 @@ async def shutdown():
 
 # ── Auth ────────────────────────────────────────────────
 
+
 @v1.post("/auth/register", status_code=201)
 async def register(request: Request):
     from src.auth.models import RegisterRequest
@@ -77,6 +78,7 @@ async def register(request: Request):
         return JSONResponse({"error": "conflict", "message": "Email already registered"}, status_code=409)
 
     from passlib.hash import bcrypt
+
     password_hash = bcrypt.hash(body.password)
 
     user_id = await pool.fetchval(
@@ -85,7 +87,10 @@ async def register(request: Request):
         VALUES ($1, $2, $3, $4)
         RETURNING user_id
         """,
-        body.email, password_hash, body.role.value, body.institution_id,
+        body.email,
+        password_hash,
+        body.role.value,
+        body.institution_id,
     )
 
     access = create_access_token(user_id, body.role.value)
@@ -103,12 +108,14 @@ async def login(request: Request):
     body = LoginRequest(**(await request.json()))
 
     row = await pool.fetchrow(
-        "SELECT user_id, password_hash, role FROM users WHERE email = $1", body.email,
+        "SELECT user_id, password_hash, role FROM users WHERE email = $1",
+        body.email,
     )
     if not row:
         return JSONResponse({"error": "unauthorized", "message": "Invalid credentials"}, status_code=401)
 
     from passlib.hash import bcrypt
+
     if not bcrypt.verify(body.password, row["password_hash"]):
         return JSONResponse({"error": "unauthorized", "message": "Invalid credentials"}, status_code=401)
 
@@ -163,6 +170,7 @@ async def auth_me(request: Request):
 
 # ── Health ───────────────────────────────────────────────
 
+
 @v1.get("/health")
 async def health():
     components = {}
@@ -189,6 +197,7 @@ async def health():
 
 
 # ── Documents ────────────────────────────────────────────
+
 
 @v1.post("/documents/upload", status_code=202)
 async def upload_document(
@@ -249,7 +258,10 @@ async def upload_document(
         VALUES ($1, $2, $3, $4)
         RETURNING document_id
         """,
-        file.filename, checksum, settings.SCHEMA_VERSION, owner_id,
+        file.filename,
+        checksum,
+        settings.SCHEMA_VERSION,
+        owner_id,
     )
 
     background_tasks.add_task(process_document, document_id, tmp_path, pool)
@@ -331,7 +343,8 @@ async def delete_document(document_id: UUID, request: Request):
     if user:
         result = await pool.execute(
             "DELETE FROM documents WHERE document_id = $1 AND (owner_id = $2 OR owner_id IS NULL)",
-            document_id, user.user_id,
+            document_id,
+            user.user_id,
         )
     else:
         result = await pool.execute("DELETE FROM documents WHERE document_id = $1", document_id)
@@ -342,6 +355,7 @@ async def delete_document(document_id: UUID, request: Request):
 
 
 # ── Query ────────────────────────────────────────────────
+
 
 @v1.post("/query")
 async def query_textbook(request: Request, body: QueryRequest):
@@ -392,6 +406,7 @@ async def query_textbook(request: Request, body: QueryRequest):
     retrieval_query = body.query
     if history:
         from src.tutor.rewriter import rewrite_follow_up
+
         llm_client = get_llm_client()
         retrieval_query = await rewrite_follow_up(body.query, history, llm_client)
 
@@ -426,10 +441,13 @@ async def query_textbook(request: Request, body: QueryRequest):
         return resp_dict
     except Exception:
         logger.exception("LLM call failed for query")
-        return JSONResponse({"error": "llm_unavailable", "message": "LLM service temporarily unavailable"}, status_code=503)
+        return JSONResponse(
+            {"error": "llm_unavailable", "message": "LLM service temporarily unavailable"}, status_code=503
+        )
 
 
 # ── Voice ────────────────────────────────────────────────
+
 
 @v1.post("/voice/transcribe")
 async def transcribe_audio(
@@ -449,7 +467,9 @@ async def transcribe_audio(
 
     stt = get_stt()
     if not stt.available:
-        return JSONResponse({"error": "stt_unavailable", "message": "Speech-to-text service unavailable"}, status_code=503)
+        return JSONResponse(
+            {"error": "stt_unavailable", "message": "Speech-to-text service unavailable"}, status_code=503
+        )
 
     content = await audio.read()
     if len(content) > 25 * 1024 * 1024:
@@ -496,6 +516,7 @@ app.include_router(v1)
 
 # ── Legacy redirects (unversioned → /v1/) ───────────────
 
+
 @app.get("/health")
 async def health_legacy():
     return JSONResponse(
@@ -513,6 +534,7 @@ if frontend_dir.exists():
 
 
 # ── Helpers ──────────────────────────────────────────────
+
 
 async def _get_pool_or_503() -> asyncpg.Pool:
     if state.pool is None:

@@ -13,8 +13,11 @@ from src.models.document import BlockType, ContentBlock
 
 def _block(text: str, btype: BlockType = BlockType.PARAGRAPH, page: int = 1, seq: int = 0) -> ContentBlock:
     return ContentBlock(
-        block_type=btype, content=text,
-        page_number=page, sequence_order=seq, confidence=1.0,
+        block_type=btype,
+        content=text,
+        page_number=page,
+        sequence_order=seq,
+        confidence=1.0,
     )
 
 

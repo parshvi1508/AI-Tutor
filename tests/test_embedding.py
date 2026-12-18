@@ -41,5 +41,6 @@ class TestEmbedder:
         except Exception:
             pytest.skip("sentence-transformers not installed")
         import numpy as np
+
         norm = np.linalg.norm(vecs[0])
         assert abs(norm - 1.0) < 0.01

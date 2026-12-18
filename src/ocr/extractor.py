@@ -28,13 +28,15 @@ def _extract_pymupdf_page(page: fitz.Page, page_num: int) -> RawPage:
         for line in block.get("lines", []):
             for span in line.get("spans", []):
                 bbox = span["bbox"]
-                bboxes.append(BoundingBox(
-                    x=bbox[0],
-                    y=bbox[1],
-                    w=bbox[2] - bbox[0],
-                    h=bbox[3] - bbox[1],
-                    text=span["text"],
-                ))
+                bboxes.append(
+                    BoundingBox(
+                        x=bbox[0],
+                        y=bbox[1],
+                        w=bbox[2] - bbox[0],
+                        h=bbox[3] - bbox[1],
+                        text=span["text"],
+                    )
+                )
     return RawPage(
         page_number=page_num,
         raw_text=raw_text,
@@ -52,11 +54,11 @@ def _get_surya_models() -> dict | None:
     if _surya_models is not None:
         return _surya_models
     try:
-        from surya.ocr import run_ocr  # noqa: F401
         from surya.model.detection.model import load_model as load_det_model
         from surya.model.detection.processor import load_processor as load_det_proc
         from surya.model.recognition.model import load_model as load_rec_model
         from surya.model.recognition.processor import load_processor as load_rec_proc
+        from surya.ocr import run_ocr  # noqa: F401
 
         _surya_models = {
             "det_model": load_det_model(),
@@ -85,6 +87,7 @@ def _extract_surya_page(page: fitz.Page, page_num: int) -> RawPage:
 
     pix = page.get_pixmap(dpi=300)
     from PIL import Image
+
     img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
 
     results = run_ocr(
@@ -103,11 +106,15 @@ def _extract_surya_page(page: fitz.Page, page_num: int) -> RawPage:
     for line in results[0].text_lines:
         text_parts.append(line.text)
         bbox = line.bbox
-        bboxes.append(BoundingBox(
-            x=bbox[0], y=bbox[1],
-            w=bbox[2] - bbox[0], h=bbox[3] - bbox[1],
-            text=line.text,
-        ))
+        bboxes.append(
+            BoundingBox(
+                x=bbox[0],
+                y=bbox[1],
+                w=bbox[2] - bbox[0],
+                h=bbox[3] - bbox[1],
+                text=line.text,
+            )
+        )
         confidences.append(line.confidence)
 
     avg_confidence = sum(confidences) / len(confidences) if confidences else 0.0
@@ -151,9 +158,7 @@ def extract_pdf_sync(file_path: Path, document_id: UUID) -> list[RawPage]:
 
             if len(raw_page.raw_text) > 50_000:
                 logger.warning("Page %d exceeds 50k chars, truncating", page_num)
-                raw_page = raw_page.model_copy(
-                    update={"raw_text": raw_page.raw_text[:50_000]}
-                )
+                raw_page = raw_page.model_copy(update={"raw_text": raw_page.raw_text[:50_000]})
 
             raw_pages.append(raw_page)
 
@@ -164,9 +169,13 @@ def extract_pdf_sync(file_path: Path, document_id: UUID) -> list[RawPage]:
 
 async def extract_pdf(file_path: Path, document_id: UUID) -> list[RawPage]:
     import asyncio
+
     from src.api.deps import process_pool
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
-        process_pool, extract_pdf_sync, file_path, document_id,
+        process_pool,
+        extract_pdf_sync,
+        file_path,
+        document_id,
     )

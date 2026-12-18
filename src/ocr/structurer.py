@@ -31,9 +31,7 @@ _MATH_PATTERN = re.compile(
 _TABLE_COL_THRESHOLD = 3
 
 
-def _detect_block_type(
-    text: str, bbox: BoundingBox | None, median_h: float
-) -> BlockType:
+def _detect_block_type(text: str, bbox: BoundingBox | None, median_h: float) -> BlockType:
     stripped = text.strip()
     if not stripped:
         return BlockType.PARAGRAPH
@@ -55,11 +53,7 @@ def _detect_block_type(
         if all(c >= 2 for c in pipe_counts):
             return BlockType.TABLE
 
-    if all(
-        re.match(r"^\s*[-•*\d]+[.)]\s", line)
-        for line in lines
-        if line.strip()
-    ) and len(lines) >= 2:
+    if all(re.match(r"^\s*[-•*\d]+[.)]\s", line) for line in lines if line.strip()) and len(lines) >= 2:
         return BlockType.LIST
 
     return BlockType.PARAGRAPH
@@ -98,29 +92,27 @@ def _merge_adjacent_bboxes(bboxes: list[BoundingBox]) -> list[str]:
     return ["\n".join(b.text for b in g) for g in groups]
 
 
-async def structure_pages(
-    raw_pages: list[RawPage], document_id: UUID
-) -> list[Page]:
+async def structure_pages(raw_pages: list[RawPage], document_id: UUID) -> list[Page]:
     pages: list[Page] = []
 
     for raw_page in raw_pages:
         if not raw_page.raw_text.strip() and not raw_page.bounding_boxes:
-            pages.append(Page(
-                page_number=raw_page.page_number,
-                raw_text=raw_page.raw_text,
-                content_blocks=[],
-                ocr_confidence=raw_page.ocr_confidence,
-                ocr_engine=raw_page.ocr_engine,
-                bounding_boxes=raw_page.bounding_boxes,
-            ))
+            pages.append(
+                Page(
+                    page_number=raw_page.page_number,
+                    raw_text=raw_page.raw_text,
+                    content_blocks=[],
+                    ocr_confidence=raw_page.ocr_confidence,
+                    ocr_engine=raw_page.ocr_engine,
+                    bounding_boxes=raw_page.bounding_boxes,
+                )
+            )
             continue
 
         median_h = _median_bbox_height(raw_page.bounding_boxes)
         text_groups = _merge_adjacent_bboxes(raw_page.bounding_boxes)
         if not text_groups:
-            text_groups = [
-                p for p in raw_page.raw_text.split("\n\n") if p.strip()
-            ]
+            text_groups = [p for p in raw_page.raw_text.split("\n\n") if p.strip()]
 
         content_blocks: list[ContentBlock] = []
         current_heading: str | None = None
@@ -141,23 +133,27 @@ async def structure_pages(
             if block_type == BlockType.HEADING:
                 current_heading = text
 
-            content_blocks.append(ContentBlock(
-                block_id=uuid4(),
-                block_type=block_type,
-                content=text,
-                page_number=raw_page.page_number,
-                sequence_order=seq,
-                parent_heading=current_heading,
-                confidence=raw_page.ocr_confidence,
-            ))
+            content_blocks.append(
+                ContentBlock(
+                    block_id=uuid4(),
+                    block_type=block_type,
+                    content=text,
+                    page_number=raw_page.page_number,
+                    sequence_order=seq,
+                    parent_heading=current_heading,
+                    confidence=raw_page.ocr_confidence,
+                )
+            )
 
-        pages.append(Page(
-            page_number=raw_page.page_number,
-            raw_text=raw_page.raw_text,
-            content_blocks=content_blocks,
-            ocr_confidence=raw_page.ocr_confidence,
-            ocr_engine=raw_page.ocr_engine,
-            bounding_boxes=raw_page.bounding_boxes,
-        ))
+        pages.append(
+            Page(
+                page_number=raw_page.page_number,
+                raw_text=raw_page.raw_text,
+                content_blocks=content_blocks,
+                ocr_confidence=raw_page.ocr_confidence,
+                ocr_engine=raw_page.ocr_engine,
+                bounding_boxes=raw_page.bounding_boxes,
+            )
+        )
 
     return pages

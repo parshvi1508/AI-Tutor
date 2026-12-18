@@ -3,6 +3,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
+from src.models.chunk import Chunk
 from src.models.document import (
     BlockType,
     ContentBlock,
@@ -11,7 +12,6 @@ from src.models.document import (
     ProcessingStatus,
     TextbookDocument,
 )
-from src.models.chunk import Chunk
 from src.models.query import QueryRequest
 from src.models.voice import TTSRequest
 from src.ocr.validator import validate_document

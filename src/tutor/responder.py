@@ -21,8 +21,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 GENERIC_REJECTION = (
-    "I can only help with questions about your textbook. "
-    "Please ask a question related to the textbook content."
+    "I can only help with questions about your textbook. Please ask a question related to the textbook content."
 )
 
 LLM_TIMEOUT = 30.0
@@ -64,10 +63,7 @@ async def generate_response(
             logger.exception("LLM retry failed")
 
     if not response_text.strip():
-        response_text = (
-            "Unable to generate a response. "
-            "Please try rephrasing your question."
-        )
+        response_text = "Unable to generate a response. Please try rephrasing your question."
 
     if check_prompt_injection(response_text):
         response_text = GENERIC_REJECTION
@@ -75,15 +71,10 @@ async def generate_response(
     grounding = check_grounding(response_text, chunks)
 
     if grounding.has_ungrounded_citations:
-        invalid_pages = {
-            p for c in grounding.invalid_citations for p in c.page_numbers
-        }
-        response_text = strip_ungrounded_citations(
-            response_text, invalid_pages
-        )
+        invalid_pages = {p for c in grounding.invalid_citations for p in c.page_numbers}
+        response_text = strip_ungrounded_citations(response_text, invalid_pages)
         response_text += (
-            "\n\nNote: Some citations were removed because they "
-            "referenced pages not found in the provided excerpts."
+            "\n\nNote: Some citations were removed because they referenced pages not found in the provided excerpts."
         )
 
     citations = extract_citations(response_text, chunks)
@@ -102,10 +93,7 @@ async def generate_response(
         completion=usage.completion_tokens if usage else 0,
     )
 
-    retrieval_scores = [
-        RetrievalScore(chunk_id=c.chunk_id, rrf_score=c.rrf_score)
-        for c in chunks
-    ]
+    retrieval_scores = [RetrievalScore(chunk_id=c.chunk_id, rrf_score=c.rrf_score) for c in chunks]
 
     parsed = _parse_structured_response(response_text)
 
@@ -128,6 +116,7 @@ async def generate_response(
 
 def _parse_structured_response(text: str) -> dict:
     import re
+
     sections = {
         "answer": "",
         "explanation": [],
@@ -136,16 +125,24 @@ def _parse_structured_response(text: str) -> dict:
     }
 
     explanation_match = re.search(
-        r"##\s*Explanation\s*\n(.*?)(?=##|\Z)", text, re.DOTALL | re.IGNORECASE,
+        r"##\s*Explanation\s*\n(.*?)(?=##|\Z)",
+        text,
+        re.DOTALL | re.IGNORECASE,
     )
     example_match = re.search(
-        r"##\s*Example\s*\n(.*?)(?=##|\Z)", text, re.DOTALL | re.IGNORECASE,
+        r"##\s*Example\s*\n(.*?)(?=##|\Z)",
+        text,
+        re.DOTALL | re.IGNORECASE,
     )
     follow_up_match = re.search(
-        r"##\s*Follow[- ]?up\s*\n(.*?)(?=##|\Z)", text, re.DOTALL | re.IGNORECASE,
+        r"##\s*Follow[- ]?up\s*\n(.*?)(?=##|\Z)",
+        text,
+        re.DOTALL | re.IGNORECASE,
     )
     answer_match = re.search(
-        r"##\s*Answer\s*\n(.*?)(?=##|\Z)", text, re.DOTALL | re.IGNORECASE,
+        r"##\s*Answer\s*\n(.*?)(?=##|\Z)",
+        text,
+        re.DOTALL | re.IGNORECASE,
     )
 
     if answer_match:
@@ -155,9 +152,7 @@ def _parse_structured_response(text: str) -> dict:
 
     if explanation_match:
         lines = explanation_match.group(1).strip().splitlines()
-        sections["explanation"] = [
-            ln.lstrip("- •*").strip() for ln in lines if ln.strip()
-        ]
+        sections["explanation"] = [ln.lstrip("- •*").strip() for ln in lines if ln.strip()]
 
     if example_match:
         sections["example"] = example_match.group(1).strip() or None

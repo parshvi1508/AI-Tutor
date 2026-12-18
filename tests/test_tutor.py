@@ -24,9 +24,14 @@ class FakeChunk:
 
 def _chunk(pages: list[int], text: str = "Sample textbook content.") -> FakeChunk:
     return FakeChunk(
-        chunk_id=uuid4(), content=text, source_pages=pages,
-        parent_heading=None, semantic_score=0.9, keyword_score=0.5,
-        rrf_score=0.03, token_count=_count_tokens(text),
+        chunk_id=uuid4(),
+        content=text,
+        source_pages=pages,
+        parent_heading=None,
+        semantic_score=0.9,
+        keyword_score=0.5,
+        rrf_score=0.03,
+        token_count=_count_tokens(text),
     )
 
 

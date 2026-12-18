@@ -41,8 +41,6 @@ def reciprocal_rank_fusion(
     return ranked
 
 
-def _merge_scores(
-    semantic: RetrievalResult, keyword: RetrievalResult
-) -> RetrievalResult:
+def _merge_scores(semantic: RetrievalResult, keyword: RetrievalResult) -> RetrievalResult:
     semantic.keyword_score = keyword.keyword_score
     return semantic

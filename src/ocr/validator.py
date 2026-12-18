@@ -27,14 +27,8 @@ def validate_document(doc: TextbookDocument) -> tuple[bool, list[str]]:
     for page in doc.pages:
         for block in page.content_blocks:
             if not block.content.strip():
-                errors.append(
-                    f"Empty content in block {block.block_id} "
-                    f"on page {page.page_number}"
-                )
+                errors.append(f"Empty content in block {block.block_id} on page {page.page_number}")
             if block.page_number != page.page_number:
-                errors.append(
-                    f"Block {block.block_id} page_number "
-                    f"{block.page_number} != page {page.page_number}"
-                )
+                errors.append(f"Block {block.block_id} page_number {block.page_number} != page {page.page_number}")
 
     return (len(errors) == 0, errors)

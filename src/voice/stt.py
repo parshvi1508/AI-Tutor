@@ -2,7 +2,7 @@ import logging
 from pathlib import Path
 
 from src.config import settings
-from src.models.voice import STTResult, Segment
+from src.models.voice import Segment, STTResult
 
 logger = logging.getLogger(__name__)
 
@@ -22,10 +22,9 @@ class SpeechToText:
             return
         try:
             from faster_whisper import WhisperModel
+
             logger.info("Loading Whisper model: %s", self._model_size)
-            self._model = WhisperModel(
-                self._model_size, device="cpu", compute_type="int8"
-            )
+            self._model = WhisperModel(self._model_size, device="cpu", compute_type="int8")
         except ImportError:
             logger.warning("faster-whisper not installed, STT unavailable")
             raise
@@ -47,16 +46,11 @@ class SpeechToText:
 
         suffix = audio_path.suffix.lower()
         if suffix not in ALLOWED_EXTENSIONS:
-            raise ValueError(
-                f"Unsupported format: {suffix}. "
-                f"Allowed: {', '.join(ALLOWED_EXTENSIONS)}"
-            )
+            raise ValueError(f"Unsupported format: {suffix}. Allowed: {', '.join(ALLOWED_EXTENSIONS)}")
 
         file_size = audio_path.stat().st_size
         if file_size > MAX_AUDIO_SIZE:
-            raise ValueError(
-                f"Audio file exceeds 25MB limit ({file_size / 1024 / 1024:.1f}MB)"
-            )
+            raise ValueError(f"Audio file exceeds 25MB limit ({file_size / 1024 / 1024:.1f}MB)")
 
     def _transcribe_sync(self, audio_path: Path) -> tuple:
         return self._model.transcribe(
@@ -70,11 +64,14 @@ class SpeechToText:
         self._load_model()
 
         import asyncio
+
         from src.api.deps import thread_pool
 
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         segments_raw, info = await loop.run_in_executor(
-            thread_pool, self._transcribe_sync, audio_path,
+            thread_pool,
+            self._transcribe_sync,
+            audio_path,
         )
 
         segments: list[Segment] = []
@@ -82,16 +79,16 @@ class SpeechToText:
 
         for seg in segments_raw:
             text_parts.append(seg.text.strip())
-            segments.append(Segment(
-                start=seg.start, end=seg.end, text=seg.text.strip()
-            ))
+            segments.append(Segment(start=seg.start, end=seg.end, text=seg.text.strip()))
 
         full_text = " ".join(text_parts)
         confidence = 0.0
         if segments:
-            confidence = min(
-                1.0, max(0.0, 1.0 - (info.log_prob / -10.0))
-            ) if hasattr(info, "log_prob") and info.log_prob else 0.5
+            confidence = (
+                min(1.0, max(0.0, 1.0 - (info.log_prob / -10.0)))
+                if hasattr(info, "log_prob") and info.log_prob
+                else 0.5
+            )
 
         return STTResult(
             text=full_text,

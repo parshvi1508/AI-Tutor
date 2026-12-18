@@ -84,44 +84,41 @@ async def store_pages_and_blocks(
     document_id: UUID,
     pages: list,
 ) -> None:
-    async with pool.acquire() as conn:
-        async with conn.transaction():
-            for page in pages:
-                page_id = await conn.fetchval(
-                    """
+    async with pool.acquire() as conn, conn.transaction():
+        for page in pages:
+            page_id = await conn.fetchval(
+                """
                     INSERT INTO pages (document_id, page_number, raw_text, ocr_confidence, ocr_engine)
                     VALUES ($1, $2, $3, $4, $5)
                     RETURNING page_id
                     """,
-                    document_id,
-                    page.page_number,
-                    page.raw_text,
-                    page.ocr_confidence,
-                    page.ocr_engine.value,
-                )
-                for block in page.content_blocks:
-                    await conn.execute(
-                        """
+                document_id,
+                page.page_number,
+                page.raw_text,
+                page.ocr_confidence,
+                page.ocr_engine.value,
+            )
+            for block in page.content_blocks:
+                await conn.execute(
+                    """
                         INSERT INTO content_blocks
                             (block_id, page_id, document_id, block_type, content,
                              page_number, sequence_order, parent_heading, confidence)
                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                         """,
-                        block.block_id,
-                        page_id,
-                        document_id,
-                        block.block_type.value,
-                        block.content,
-                        block.page_number,
-                        block.sequence_order,
-                        block.parent_heading,
-                        block.confidence,
-                    )
+                    block.block_id,
+                    page_id,
+                    document_id,
+                    block.block_type.value,
+                    block.content,
+                    block.page_number,
+                    block.sequence_order,
+                    block.parent_heading,
+                    block.confidence,
+                )
 
 
-async def process_document(
-    document_id: UUID, file_path: Path, pool: asyncpg.Pool
-) -> None:
+async def process_document(document_id: UUID, file_path: Path, pool: asyncpg.Pool) -> None:
     try:
         await pool.execute(
             "UPDATE documents SET processing_status = 'processing' WHERE document_id = $1",
@@ -136,7 +133,8 @@ async def process_document(
 
         await pool.execute(
             "UPDATE documents SET total_pages = $1 WHERE document_id = $2",
-            len(pages), document_id,
+            len(pages),
+            document_id,
         )
 
         from src.models.document import TextbookDocument
@@ -157,6 +155,7 @@ async def process_document(
         await store_pages_and_blocks(pool, document_id, pages)
 
         from src.models.document import ContentBlock
+
         all_blocks: list[ContentBlock] = []
         for page in pages:
             all_blocks.extend(page.content_blocks)
@@ -168,9 +167,11 @@ async def process_document(
         if chunks:
             embedder = get_embedder()
             texts = [c.content for c in chunks]
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             embeddings = await loop.run_in_executor(
-                thread_pool, embedder.embed_texts_sync, texts,
+                thread_pool,
+                embedder.embed_texts_sync,
+                texts,
             )
             for i, chunk in enumerate(chunks):
                 chunks[i] = chunk.model_copy(update={"embedding": embeddings[i]})
@@ -186,7 +187,8 @@ async def process_document(
         logger.exception("Document %s processing failed", document_id)
         await pool.execute(
             "UPDATE documents SET processing_status = 'failed', error_message = $1 WHERE document_id = $2",
-            str(exc)[:500], document_id,
+            str(exc)[:500],
+            document_id,
         )
         await pool.execute("DELETE FROM content_blocks WHERE document_id = $1", document_id)
         await pool.execute("DELETE FROM pages WHERE document_id = $1", document_id)
@@ -201,6 +203,7 @@ def _preserve_pdf(file_path: Path, document_id: UUID) -> None:
     try:
         if file_path.exists() and not dest.exists():
             import shutil
+
             shutil.move(str(file_path), str(dest))
             logger.info("Preserved PDF for doc %s at %s", document_id, dest)
         elif file_path.exists():

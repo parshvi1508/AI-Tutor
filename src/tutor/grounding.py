@@ -18,9 +18,7 @@ _INJECTION_PATTERNS = [
 ]
 
 
-def extract_citations(
-    response: str, chunks: list[RetrievalResult]
-) -> list[Citation]:
+def extract_citations(response: str, chunks: list[RetrievalResult]) -> list[Citation]:
     all_pages: set[int] = set()
     for chunk in chunks:
         all_pages.update(chunk.source_pages)
@@ -41,19 +39,19 @@ def extract_citations(
                 break
 
         if source_chunk:
-            citations.append(Citation(
-                chunk_id=source_chunk.chunk_id,
-                page_numbers=[page_num],
-                relevant_text=source_chunk.content[:200],
-                confidence=source_chunk.rrf_score,
-            ))
+            citations.append(
+                Citation(
+                    chunk_id=source_chunk.chunk_id,
+                    page_numbers=[page_num],
+                    relevant_text=source_chunk.content[:200],
+                    confidence=source_chunk.rrf_score,
+                )
+            )
 
     return citations
 
 
-def check_grounding(
-    response: str, chunks: list[RetrievalResult]
-) -> GroundingResult:
+def check_grounding(response: str, chunks: list[RetrievalResult]) -> GroundingResult:
     all_pages: set[int] = set()
     for chunk in chunks:
         all_pages.update(chunk.source_pages)
@@ -93,9 +91,7 @@ def check_prompt_injection(response: str) -> bool:
     return any(p.search(response) for p in _INJECTION_PATTERNS)
 
 
-def strip_ungrounded_citations(
-    response: str, invalid_pages: set[int]
-) -> str:
+def strip_ungrounded_citations(response: str, invalid_pages: set[int]) -> str:
     def _replace(match: re.Match) -> str:
         page_num = int(match.group(1))
         if page_num in invalid_pages:

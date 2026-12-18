@@ -7,7 +7,7 @@ from src.auth.tokens import decode_token
 
 
 class AuthUser:
-    __slots__ = ("user_id", "role", "institution_id")
+    __slots__ = ("institution_id", "role", "user_id")
 
     def __init__(self, user_id: UUID, role: str, institution_id: UUID | None = None):
         self.user_id = user_id

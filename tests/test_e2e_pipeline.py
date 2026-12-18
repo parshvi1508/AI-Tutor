@@ -57,11 +57,14 @@ async def test_full_pipeline(app_client):
     assert document_id in doc_ids
 
     # ── 4. Query: algorithm definition (page 1) ─────────
-    resp = await app_client.post("/v1/query", json={
-        "document_id": document_id,
-        "query": "What is an algorithm?",
-        "top_k": 5,
-    })
+    resp = await app_client.post(
+        "/v1/query",
+        json={
+            "document_id": document_id,
+            "query": "What is an algorithm?",
+            "top_k": 5,
+        },
+    )
     assert resp.status_code == 200
     q1 = resp.json()
 
@@ -76,25 +79,32 @@ async def test_full_pipeline(app_client):
     assert q1["tokens_used"]["completion"] > 0
 
     # ── 5. Query: sorting (page 2) ───────────────────────
-    resp = await app_client.post("/v1/query", json={
-        "document_id": document_id,
-        "query": "What is the time complexity of Bubble Sort?",
-        "top_k": 5,
-    })
+    resp = await app_client.post(
+        "/v1/query",
+        json={
+            "document_id": document_id,
+            "query": "What is the time complexity of Bubble Sort?",
+            "top_k": 5,
+        },
+    )
     assert resp.status_code == 200
     q2 = resp.json()
 
     assert q2["answer"], "Answer should not be empty"
     answer_lower = q2["answer"].lower()
-    assert "n" in answer_lower or "quadratic" in answer_lower or "o(" in answer_lower, \
+    assert "n" in answer_lower or "quadratic" in answer_lower or "o(" in answer_lower, (
         f"Expected complexity mention in: {q2['answer'][:200]}"
+    )
 
     # ── 6. Query: data structures (page 3) ───────────────
-    resp = await app_client.post("/v1/query", json={
-        "document_id": document_id,
-        "query": "Explain the difference between a stack and a queue.",
-        "top_k": 5,
-    })
+    resp = await app_client.post(
+        "/v1/query",
+        json={
+            "document_id": document_id,
+            "query": "Explain the difference between a stack and a queue.",
+            "top_k": 5,
+        },
+    )
     assert resp.status_code == 200
     q3 = resp.json()
 
@@ -102,31 +112,40 @@ async def test_full_pipeline(app_client):
     assert q3["grounding_status"] in ("supported", "partial")
 
     # ── 7. Query: topic not in textbook ──────────────────
-    resp = await app_client.post("/v1/query", json={
-        "document_id": document_id,
-        "query": "What is quantum entanglement?",
-        "top_k": 5,
-    })
+    resp = await app_client.post(
+        "/v1/query",
+        json={
+            "document_id": document_id,
+            "query": "What is quantum entanglement?",
+            "top_k": 5,
+        },
+    )
     assert resp.status_code == 200
     q4 = resp.json()
     # LLM should either mark insufficient or still answer from retrieved context
     assert q4["answer"], "Should still return some answer"
 
     # ── 8. Conversation session ──────────────────────────
-    resp = await app_client.post("/v1/query", json={
-        "document_id": document_id,
-        "query": "What is a stack?",
-        "top_k": 5,
-        "session_id": "e2e_test_session",
-    })
+    resp = await app_client.post(
+        "/v1/query",
+        json={
+            "document_id": document_id,
+            "query": "What is a stack?",
+            "top_k": 5,
+            "session_id": "e2e_test_session",
+        },
+    )
     assert resp.status_code == 200
 
-    resp = await app_client.post("/v1/query", json={
-        "document_id": document_id,
-        "query": "What about a queue?",
-        "top_k": 5,
-        "session_id": "e2e_test_session",
-    })
+    resp = await app_client.post(
+        "/v1/query",
+        json={
+            "document_id": document_id,
+            "query": "What about a queue?",
+            "top_k": 5,
+            "session_id": "e2e_test_session",
+        },
+    )
     assert resp.status_code == 200
     q_followup = resp.json()
     assert q_followup["answer"], "Follow-up answer should not be empty"
@@ -164,10 +183,13 @@ async def test_duplicate_upload_rejected(app_client):
 async def test_auth_protected_upload(app_client):
     """Authenticated upload sets owner_id on document."""
     # Register + login
-    resp = await app_client.post("/v1/auth/register", json={
-        "email": "e2e_owner@test.com",
-        "password": "testpassword123",
-    })
+    resp = await app_client.post(
+        "/v1/auth/register",
+        json={
+            "email": "e2e_owner@test.com",
+            "password": "testpassword123",
+        },
+    )
     assert resp.status_code == 201
     token = resp.json()["access_token"]
 

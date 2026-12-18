@@ -109,16 +109,20 @@ async def hybrid_search(
     normalized = _normalize_query(query)
 
     import tiktoken
+
     enc = tiktoken.get_encoding("cl100k_base")
     tokens = enc.encode(normalized)
     truncated_for_embed = enc.decode(tokens[:MAX_QUERY_TOKENS])
 
     import asyncio
+
     from src.api.deps import thread_pool
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     query_embedding = await loop.run_in_executor(
-        thread_pool, embedder.embed_query_sync, truncated_for_embed,
+        thread_pool,
+        embedder.embed_query_sync,
+        truncated_for_embed,
     )
 
     semantic_results, keyword_results = await asyncio.gather(

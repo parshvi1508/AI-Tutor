@@ -17,7 +17,9 @@ def _cache_key(document_id: str, query: str) -> str:
 
 
 async def get_cached_response(
-    redis_client: aioredis.Redis, document_id: str, query: str,
+    redis_client: aioredis.Redis,
+    document_id: str,
+    query: str,
 ) -> dict | None:
     key = _cache_key(document_id, query)
     try:
@@ -31,7 +33,9 @@ async def get_cached_response(
 
 
 async def set_cached_response(
-    redis_client: aioredis.Redis, document_id: str, query: str,
+    redis_client: aioredis.Redis,
+    document_id: str,
+    query: str,
     response: dict,
 ) -> None:
     key = _cache_key(document_id, query)

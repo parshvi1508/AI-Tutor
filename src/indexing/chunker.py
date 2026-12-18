@@ -80,15 +80,11 @@ def _collect_metadata(
 ) -> tuple[list[int], list[UUID], str | None]:
     pages = sorted({b.page_number for b in blocks})
     block_ids = [b.block_id for b in blocks]
-    heading = next(
-        (b.parent_heading for b in blocks if b.parent_heading), None
-    )
+    heading = next((b.parent_heading for b in blocks if b.parent_heading), None)
     return pages, block_ids, heading
 
 
-async def chunk_document(
-    document_id: UUID, blocks: list[ContentBlock]
-) -> list[Chunk]:
+async def chunk_document(document_id: UUID, blocks: list[ContentBlock]) -> list[Chunk]:
     if not blocks:
         return []
 
@@ -110,9 +106,7 @@ async def chunk_document(
 
             if block_tokens > MAX_CHUNK_TOKENS:
                 if current_blocks:
-                    raw_chunks.append((
-                        _blocks_to_text(current_blocks), current_blocks
-                    ))
+                    raw_chunks.append((_blocks_to_text(current_blocks), current_blocks))
                     current_blocks = []
                     current_tokens = 0
 
@@ -121,13 +115,8 @@ async def chunk_document(
                     raw_chunks.append((part, [block]))
                 continue
 
-            if (
-                current_tokens + block_tokens > TARGET_MAX
-                and current_blocks
-            ):
-                raw_chunks.append((
-                    _blocks_to_text(current_blocks), current_blocks
-                ))
+            if current_tokens + block_tokens > TARGET_MAX and current_blocks:
+                raw_chunks.append((_blocks_to_text(current_blocks), current_blocks))
                 current_blocks = []
                 current_tokens = 0
 
@@ -135,9 +124,7 @@ async def chunk_document(
             current_tokens += block_tokens
 
         if current_blocks:
-            raw_chunks.append((
-                _blocks_to_text(current_blocks), current_blocks
-            ))
+            raw_chunks.append((_blocks_to_text(current_blocks), current_blocks))
 
     chunks: list[Chunk] = []
     prev_text: str | None = None
@@ -150,35 +137,34 @@ async def chunk_document(
         token_count = _count_tokens(text)
         pages, block_ids, heading = _collect_metadata(source_blocks)
 
-        chunks.append(Chunk(
-            chunk_id=uuid4(),
-            document_id=document_id,
-            content=text,
-            token_count=token_count,
-            source_pages=pages,
-            source_block_ids=block_ids,
-            parent_heading=heading,
-            chunk_index=idx,
-        ))
+        chunks.append(
+            Chunk(
+                chunk_id=uuid4(),
+                document_id=document_id,
+                content=text,
+                token_count=token_count,
+                source_pages=pages,
+                source_block_ids=block_ids,
+                parent_heading=heading,
+                chunk_index=idx,
+            )
+        )
         prev_text = text
 
     # Merge tiny trailing chunks
     merged: list[Chunk] = []
     for chunk in chunks:
-        if (
-            merged
-            and chunk.token_count < MIN_CHUNK_TOKENS
-        ):
+        if merged and chunk.token_count < MIN_CHUNK_TOKENS:
             prev = merged[-1]
             combined = prev.content + "\n\n" + chunk.content
-            merged[-1] = prev.model_copy(update={
-                "content": combined,
-                "token_count": _count_tokens(combined),
-                "source_pages": sorted(
-                    set(prev.source_pages) | set(chunk.source_pages)
-                ),
-                "source_block_ids": prev.source_block_ids + chunk.source_block_ids,
-            })
+            merged[-1] = prev.model_copy(
+                update={
+                    "content": combined,
+                    "token_count": _count_tokens(combined),
+                    "source_pages": sorted(set(prev.source_pages) | set(chunk.source_pages)),
+                    "source_block_ids": prev.source_block_ids + chunk.source_block_ids,
+                }
+            )
         else:
             merged.append(chunk)
 

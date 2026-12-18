@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from jose import JWTError, jwt
@@ -10,9 +10,7 @@ TOKEN_TYPE_REFRESH = "refresh"
 
 
 def create_access_token(user_id: UUID, role: str) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(
-        minutes=settings.JWT_ACCESS_EXPIRE_MINUTES
-    )
+    expire = datetime.now(UTC) + timedelta(minutes=settings.JWT_ACCESS_EXPIRE_MINUTES)
     payload = {
         "sub": str(user_id),
         "role": role,
@@ -23,9 +21,7 @@ def create_access_token(user_id: UUID, role: str) -> str:
 
 
 def create_refresh_token(user_id: UUID) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(
-        days=settings.JWT_REFRESH_EXPIRE_DAYS
-    )
+    expire = datetime.now(UTC) + timedelta(days=settings.JWT_REFRESH_EXPIRE_DAYS)
     payload = {
         "sub": str(user_id),
         "type": TOKEN_TYPE_REFRESH,
@@ -36,8 +32,6 @@ def create_refresh_token(user_id: UUID) -> str:
 
 def decode_token(token: str) -> dict:
     try:
-        return jwt.decode(
-            token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM]
-        )
-    except JWTError:
-        raise ValueError("Invalid or expired token")
+        return jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
+    except JWTError as err:
+        raise ValueError("Invalid or expired token") from err

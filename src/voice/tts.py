@@ -27,6 +27,7 @@ class TextToSpeech:
             return
         try:
             from kokoro_onnx import Kokoro
+
             logger.info("Loading Kokoro TTS model")
             if self._model_path and self._voices_path:
                 self._model = Kokoro(self._model_path, self._voices_path)
@@ -42,6 +43,7 @@ class TextToSpeech:
 
     def _resolve_model_paths(self) -> None:
         from huggingface_hub import hf_hub_download
+
         repo = "hexgrad/Kokoro-82M-v1.1-ONNX"
         self._model_path = hf_hub_download(repo, "kokoro-v1.1.onnx")
         self._voices_path = hf_hub_download(repo, "voices-v1.1.bin")
@@ -56,9 +58,7 @@ class TextToSpeech:
 
     def _synthesize_sync(self, text: str) -> TTSResult | None:
         try:
-            samples, sample_rate = self._model.create(
-                text, voice=self._voice, speed=1.0
-            )
+            samples, sample_rate = self._model.create(text, voice=self._voice, speed=1.0)
             wav_bytes = _samples_to_wav(samples, sample_rate)
             duration = len(samples) / sample_rate
             return TTSResult(
@@ -85,16 +85,20 @@ class TextToSpeech:
             text = text[:MAX_TEXT_LENGTH] + "..."
 
         import asyncio
+
         from src.api.deps import thread_pool
 
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         return await loop.run_in_executor(
-            thread_pool, self._synthesize_sync, text,
+            thread_pool,
+            self._synthesize_sync,
+            text,
         )
 
 
 def _samples_to_wav(samples, sample_rate: int) -> bytes:
     import numpy as np
+
     if isinstance(samples, np.ndarray):
         pcm = (samples * 32767).astype(np.int16)
     else:

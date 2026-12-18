@@ -15,6 +15,7 @@ async def create_pool() -> asyncpg.Pool:
     dsn = settings.DATABASE_URL
     if "sslmode=require" in dsn:
         import ssl as _ssl
+
         ctx = _ssl.create_default_context()
         kwargs["ssl"] = ctx
         dsn = dsn.replace("?sslmode=require", "").replace("&sslmode=require", "")
@@ -49,13 +50,12 @@ async def run_migrations(pool: asyncpg.Pool) -> None:
             continue
         logger.info("Applying migration: %s", version)
         sql = mf.read_text(encoding="utf-8")
-        async with pool.acquire() as conn:
-            async with conn.transaction():
-                await conn.execute(sql)
-                await conn.execute(
-                    "INSERT INTO schema_migrations (version) VALUES ($1)",
-                    version,
-                )
+        async with pool.acquire() as conn, conn.transaction():
+            await conn.execute(sql)
+            await conn.execute(
+                "INSERT INTO schema_migrations (version) VALUES ($1)",
+                version,
+            )
         logger.info("Migration applied: %s", version)
 
 

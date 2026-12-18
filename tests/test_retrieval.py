@@ -1,8 +1,6 @@
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
-import pytest
-
 from src.retrieval.budget import enforce_token_budget
 from src.retrieval.reranker import reciprocal_rank_fusion
 
@@ -20,14 +18,20 @@ class FakeResult:
 
 
 def _result(
-    cid: UUID | None = None, sem: float = 0.0,
-    kw: float = 0.0, tokens: int = 100,
+    cid: UUID | None = None,
+    sem: float = 0.0,
+    kw: float = 0.0,
+    tokens: int = 100,
 ) -> FakeResult:
     return FakeResult(
-        chunk_id=cid or uuid4(), content="text",
-        source_pages=[1], parent_heading=None,
-        semantic_score=sem, keyword_score=kw,
-        rrf_score=0.0, token_count=tokens,
+        chunk_id=cid or uuid4(),
+        content="text",
+        source_pages=[1],
+        parent_heading=None,
+        semantic_score=sem,
+        keyword_score=kw,
+        rrf_score=0.0,
+        token_count=tokens,
     )
 
 
