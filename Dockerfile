@@ -10,7 +10,6 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY src/ src/
-COPY specs/ specs/
 COPY frontend/ frontend/
 
 RUN pip install --no-cache-dir gunicorn
