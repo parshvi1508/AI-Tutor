@@ -1,5 +1,6 @@
 import logging
 from dataclasses import dataclass
+from typing import Protocol
 from uuid import UUID
 
 import asyncpg
@@ -24,6 +25,15 @@ class RetrievalResult:
     rrf_score: float
     token_count: int
     cross_encoder_score: float = 0.0
+
+
+class CrossEncoder(Protocol):
+    def rerank_sync(
+        self,
+        query: str,
+        results: list[RetrievalResult],
+        top_k: int = 10,
+    ) -> list[RetrievalResult]: ...
 
 
 def _normalize_query(query: str) -> str:
@@ -106,7 +116,7 @@ async def hybrid_search(
     embedder: Embedder,
     top_k: int = 10,
     token_budget: int = 3000,
-    cross_encoder: object | None = None,
+    cross_encoder: CrossEncoder | None = None,
 ) -> list[RetrievalResult]:
     normalized = _normalize_query(query)
 

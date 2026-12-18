@@ -29,10 +29,13 @@ async def stream_response(
     llm_client: AsyncOpenAI,
     history: list[dict[str, str]] | None = None,
 ) -> AsyncIterator[str]:
-    yield _sse("retrieval_done", {
-        "chunks_found": len(chunks),
-        "top_score": round(chunks[0].rrf_score, 4) if chunks else 0,
-    })
+    yield _sse(
+        "retrieval_done",
+        {
+            "chunks_found": len(chunks),
+            "top_score": round(chunks[0].rrf_score, 4) if chunks else 0,
+        },
+    )
 
     if not chunks:
         yield _sse("llm_chunk", {"text": "No relevant content found in this textbook."})
@@ -69,6 +72,9 @@ async def stream_response(
     for c in citations:
         yield _sse("citation", c.model_dump())
 
-    yield _sse("done", {
-        "tokens_used": {"prompt": prompt_tokens, "completion": completion_tokens},
-    })
+    yield _sse(
+        "done",
+        {
+            "tokens_used": {"prompt": prompt_tokens, "completion": completion_tokens},
+        },
+    )

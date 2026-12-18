@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from src.models.query import Citation, GroundingResult
 
@@ -96,7 +96,7 @@ def strip_ungrounded_citations(response: str, invalid_pages: set[int]) -> str:
         page_num = int(match.group(1))
         if page_num in invalid_pages:
             return ""
-        return match.group(0)
+        return cast(str, match.group(0))
 
     cleaned = _PAGE_REF_PATTERN.sub(_replace, response)
     return re.sub(r"\s{2,}", " ", cleaned).strip()

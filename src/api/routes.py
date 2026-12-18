@@ -422,7 +422,11 @@ async def query_textbook(request: Request, body: QueryRequest):
     embedder = get_embedder()
     cross_encoder = get_cross_encoder()
     chunks = await hybrid_search(
-        retrieval_query, body.document_id, pool, embedder, body.top_k,
+        retrieval_query,
+        body.document_id,
+        pool,
+        embedder,
+        body.top_k,
         cross_encoder=cross_encoder,
     )
 
@@ -510,7 +514,11 @@ async def query_stream(request: Request, body: QueryRequest):
         yield "event: retrieval_start\ndata: {}\n\n"
 
         chunks = await hybrid_search(
-            retrieval_query, body.document_id, pool, embedder, body.top_k,
+            retrieval_query,
+            body.document_id,
+            pool,
+            embedder,
+            body.top_k,
             cross_encoder=cross_encoder,
         )
 

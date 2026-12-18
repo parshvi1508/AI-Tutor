@@ -117,7 +117,7 @@ async def generate_response(
 def _parse_structured_response(text: str) -> dict:
     import re
 
-    sections = {
+    sections: dict[str, str | list[str] | None] = {
         "answer": "",
         "explanation": [],
         "example": None,

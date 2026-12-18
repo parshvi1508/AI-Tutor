@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import tiktoken
 
@@ -50,7 +50,7 @@ def _truncate_to_tokens(text: str, max_tokens: int) -> str:
     tokens = _encoder.encode(text)
     if len(tokens) <= max_tokens:
         return text
-    return _encoder.decode(tokens[:max_tokens])
+    return cast(str, _encoder.decode(tokens[:max_tokens]))
 
 
 def _format_chunk_context(chunks: list[RetrievalResult]) -> str:
