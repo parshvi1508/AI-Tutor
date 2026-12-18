@@ -1,0 +1,78 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+dist/
+build/
+.eggs/
+*.so
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Environment / secrets
+.env
+.env.local
+.env.production
+*.pem
+*.key
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.settings/
+
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini
+ehthumbs.db
+
+# Testing
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+coverage.xml
+*.cover
+.hypothesis/
+
+# Logs
+*.log
+logs/
+
+# Uploaded PDFs and preserved originals
+uploads/
+data/pdfs/
+*.pdf
+!tests/fixtures/*.pdf
+
+# HuggingFace model cache (weights download to ~/.cache/huggingface, not repo)
+.cache/
+
+# Docker
+docker-compose.override.yml
+
+# Node (frontend dev if React app added later)
+node_modules/
+frontend/dist/
+frontend/build/
+.parcel-cache/
+
+# Personal / session files
+STARTER_PROMPT.md
+.claude/
+*.bak
+*.tmp
+*.temp
+CLAUDE.md
+specs/

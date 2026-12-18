@@ -1,0 +1,526 @@
+import asyncio
+import logging
+import tempfile
+from pathlib import Path
+from uuid import UUID
+
+import asyncpg
+import redis.asyncio as aioredis
+from fastapi import APIRouter, BackgroundTasks, FastAPI, File, Form, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from src.api.deps import (
+    compute_sha256,
+    get_embedder,
+    get_llm_client,
+    get_stt,
+    get_tts,
+    process_document,
+    state,
+)
+from src.api.middleware import (
+    ErrorHandlerMiddleware,
+    RequestIdMiddleware,
+    check_rate_limit,
+    rate_limit_key,
+)
+from src.auth.dependencies import AuthUser, get_current_user, require_auth
+from src.config import settings
+from src.db import create_pool, reset_stale_processing, run_migrations
+from src.models.query import QueryRequest
+from src.models.voice import TTSRequest
+from src.voice.fallback import voice_response
+
+logger = logging.getLogger(__name__)
+
+app = FastAPI(title="AI Tutor", version="1.0.0")
+
+origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(ErrorHandlerMiddleware)
+app.add_middleware(RequestIdMiddleware)
+
+v1 = APIRouter(prefix="/v1")
+
+
+@app.on_event("startup")
+async def startup():
+    state.pool = await create_pool()
+    await run_migrations(state.pool)
+    await reset_stale_processing(state.pool)
+    state.redis = aioredis.from_url(settings.REDIS_URL)
+    logger.info("Application started")
+
+
+@app.on_event("shutdown")
+async def shutdown():
+    if state.pool:
+        await state.pool.close()
+    if state.redis:
+        await state.redis.close()
+
+
+# ── Auth ────────────────────────────────────────────────
+
+@v1.post("/auth/register", status_code=201)
+async def register(request: Request):
+    from src.auth.models import RegisterRequest
+    from src.auth.tokens import create_access_token, create_refresh_token
+
+    pool = await _get_pool_or_503()
+    body = RegisterRequest(**(await request.json()))
+
+    existing = await pool.fetchval("SELECT 1 FROM users WHERE email = $1", body.email)
+    if existing:
+        return JSONResponse({"error": "conflict", "message": "Email already registered"}, status_code=409)
+
+    from passlib.hash import bcrypt
+    password_hash = bcrypt.hash(body.password)
+
+    user_id = await pool.fetchval(
+        """
+        INSERT INTO users (email, password_hash, role, institution_id)
+        VALUES ($1, $2, $3, $4)
+        RETURNING user_id
+        """,
+        body.email, password_hash, body.role.value, body.institution_id,
+    )
+
+    access = create_access_token(user_id, body.role.value)
+    refresh = create_refresh_token(user_id)
+
+    return {"access_token": access, "refresh_token": refresh, "token_type": "bearer", "user_id": str(user_id)}
+
+
+@v1.post("/auth/login")
+async def login(request: Request):
+    from src.auth.models import LoginRequest
+    from src.auth.tokens import create_access_token, create_refresh_token
+
+    pool = await _get_pool_or_503()
+    body = LoginRequest(**(await request.json()))
+
+    row = await pool.fetchrow(
+        "SELECT user_id, password_hash, role FROM users WHERE email = $1", body.email,
+    )
+    if not row:
+        return JSONResponse({"error": "unauthorized", "message": "Invalid credentials"}, status_code=401)
+
+    from passlib.hash import bcrypt
+    if not bcrypt.verify(body.password, row["password_hash"]):
+        return JSONResponse({"error": "unauthorized", "message": "Invalid credentials"}, status_code=401)
+
+    access = create_access_token(row["user_id"], row["role"])
+    refresh = create_refresh_token(row["user_id"])
+
+    return {"access_token": access, "refresh_token": refresh, "token_type": "bearer", "user_id": str(row["user_id"])}
+
+
+@v1.post("/auth/refresh")
+async def refresh_token(request: Request):
+    from src.auth.tokens import TOKEN_TYPE_REFRESH, create_access_token, decode_token
+
+    body = await request.json()
+    token = body.get("refresh_token", "")
+    try:
+        payload = decode_token(token)
+        if payload.get("type") != TOKEN_TYPE_REFRESH:
+            raise ValueError("Not a refresh token")
+    except ValueError:
+        return JSONResponse({"error": "unauthorized", "message": "Invalid refresh token"}, status_code=401)
+
+    pool = await _get_pool_or_503()
+    row = await pool.fetchrow("SELECT user_id, role FROM users WHERE user_id = $1", UUID(payload["sub"]))
+    if not row:
+        return JSONResponse({"error": "unauthorized", "message": "User not found"}, status_code=401)
+
+    access = create_access_token(row["user_id"], row["role"])
+    return {"access_token": access, "token_type": "bearer"}
+
+
+@v1.get("/auth/me")
+async def auth_me(request: Request):
+    user = require_auth(request)
+    if isinstance(user, JSONResponse):
+        return user
+    pool = await _get_pool_or_503()
+    row = await pool.fetchrow(
+        "SELECT user_id, email, role, institution_id, created_at FROM users WHERE user_id = $1",
+        user.user_id,
+    )
+    if not row:
+        return JSONResponse({"error": "not_found", "message": "User not found"}, status_code=404)
+    return {
+        "user_id": str(row["user_id"]),
+        "email": row["email"],
+        "role": row["role"],
+        "institution_id": str(row["institution_id"]) if row["institution_id"] else None,
+        "created_at": row["created_at"].isoformat(),
+    }
+
+
+# ── Health ───────────────────────────────────────────────
+
+@v1.get("/health")
+async def health():
+    components = {}
+    components["database"] = "connected" if state.pool else "unavailable"
+    components["redis"] = "connected" if state.redis else "unavailable"
+
+    stt = get_stt()
+    components["stt"] = "loaded" if stt.available else "unavailable"
+
+    tts = get_tts()
+    components["tts"] = "loaded" if tts.available else "unavailable"
+
+    llm_status = "reachable"
+    try:
+        client = get_llm_client()
+        await asyncio.wait_for(client.models.list(), timeout=5)
+    except Exception:
+        llm_status = "unreachable"
+    components["llm"] = llm_status
+
+    status = "healthy" if components["database"] == "connected" and components["redis"] == "connected" else "unhealthy"
+    code = 200 if status == "healthy" else 503
+    return JSONResponse({"status": status, "version": "1.0.0", "components": components}, status_code=code)
+
+
+# ── Documents ────────────────────────────────────────────
+
+@v1.post("/documents/upload", status_code=202)
+async def upload_document(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+):
+    pool = await _get_pool_or_503()
+    redis_client = await _get_redis_or_503()
+
+    user = get_current_user(request)
+    owner_id = user.user_id if user else None
+
+    allowed, retry_after = await check_rate_limit(
+        redis_client, rate_limit_key(request, "upload"), settings.RATE_LIMIT_UPLOAD
+    )
+    if not allowed:
+        return JSONResponse(
+            {"error": "rate_limited", "message": "Too many uploads", "retry_after": retry_after},
+            status_code=429,
+        )
+
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        return JSONResponse({"error": "invalid_file", "message": "File must be a PDF"}, status_code=400)
+
+    content = await file.read()
+    if len(content) > settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024:
+        return JSONResponse(
+            {"error": "invalid_file", "message": f"File must be under {settings.MAX_UPLOAD_SIZE_MB}MB"},
+            status_code=400,
+        )
+
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
+    tmp.write(content)
+    tmp.close()
+    tmp_path = Path(tmp.name)
+
+    checksum = compute_sha256(tmp_path)
+
+    existing = await pool.fetchrow(
+        "SELECT document_id, processing_status FROM documents WHERE checksum_sha256 = $1",
+        checksum,
+    )
+    if existing:
+        tmp_path.unlink(missing_ok=True)
+        return JSONResponse(
+            {
+                "document_id": str(existing["document_id"]),
+                "status": existing["processing_status"],
+                "message": "Document already processed",
+            },
+            status_code=409,
+        )
+
+    document_id = await pool.fetchval(
+        """
+        INSERT INTO documents (filename, checksum_sha256, schema_version, owner_id)
+        VALUES ($1, $2, $3, $4)
+        RETURNING document_id
+        """,
+        file.filename, checksum, settings.SCHEMA_VERSION, owner_id,
+    )
+
+    background_tasks.add_task(process_document, document_id, tmp_path, pool)
+
+    return {
+        "document_id": str(document_id),
+        "status": "pending",
+        "status_url": f"/v1/documents/{document_id}/status",
+    }
+
+
+@v1.get("/documents/{document_id}/status")
+async def document_status(document_id: UUID, request: Request):
+    pool = await _get_pool_or_503()
+
+    user = get_current_user(request)
+    row = await pool.fetchrow(
+        """
+        SELECT d.document_id, d.processing_status, d.total_pages, d.error_message,
+               d.upload_timestamp, d.owner_id,
+               (SELECT count(*) FROM chunks c WHERE c.document_id = d.document_id) as chunks_count
+        FROM documents d WHERE d.document_id = $1
+        """,
+        document_id,
+    )
+    if not row:
+        return JSONResponse({"error": "not_found", "message": "Document not found"}, status_code=404)
+
+    if user and row["owner_id"] and row["owner_id"] != user.user_id:
+        return JSONResponse({"error": "forbidden", "message": "Not your document"}, status_code=403)
+
+    return {
+        "document_id": str(row["document_id"]),
+        "status": row["processing_status"],
+        "total_pages": row["total_pages"],
+        "chunks_count": row["chunks_count"],
+        "error_message": row["error_message"],
+        "created_at": row["upload_timestamp"].isoformat(),
+    }
+
+
+@v1.get("/documents")
+async def list_documents(request: Request):
+    pool = await _get_pool_or_503()
+    user = get_current_user(request)
+
+    if user:
+        rows = await pool.fetch(
+            """SELECT document_id, filename, processing_status, total_pages, upload_timestamp
+               FROM documents
+               WHERE owner_id = $1 OR owner_id IS NULL
+               ORDER BY upload_timestamp DESC""",
+            user.user_id,
+        )
+    else:
+        rows = await pool.fetch(
+            "SELECT document_id, filename, processing_status, total_pages, upload_timestamp FROM documents ORDER BY upload_timestamp DESC"
+        )
+
+    return {
+        "documents": [
+            {
+                "document_id": str(r["document_id"]),
+                "filename": r["filename"],
+                "status": r["processing_status"],
+                "total_pages": r["total_pages"],
+                "created_at": r["upload_timestamp"].isoformat(),
+            }
+            for r in rows
+        ]
+    }
+
+
+@v1.delete("/documents/{document_id}", status_code=204)
+async def delete_document(document_id: UUID, request: Request):
+    pool = await _get_pool_or_503()
+    user = get_current_user(request)
+
+    if user:
+        result = await pool.execute(
+            "DELETE FROM documents WHERE document_id = $1 AND (owner_id = $2 OR owner_id IS NULL)",
+            document_id, user.user_id,
+        )
+    else:
+        result = await pool.execute("DELETE FROM documents WHERE document_id = $1", document_id)
+
+    if result == "DELETE 0":
+        return JSONResponse({"error": "not_found", "message": "Document not found"}, status_code=404)
+    return Response(status_code=204)
+
+
+# ── Query ────────────────────────────────────────────────
+
+@v1.post("/query")
+async def query_textbook(request: Request, body: QueryRequest):
+    pool = await _get_pool_or_503()
+    redis_client = await _get_redis_or_503()
+
+    user = get_current_user(request)
+
+    allowed, retry_after = await check_rate_limit(
+        redis_client, rate_limit_key(request, "query"), settings.RATE_LIMIT_QUERIES
+    )
+    if not allowed:
+        return JSONResponse(
+            {"error": "rate_limited", "message": "Too many requests", "retry_after": retry_after},
+            status_code=429,
+        )
+
+    doc = await pool.fetchrow(
+        "SELECT processing_status, owner_id FROM documents WHERE document_id = $1",
+        body.document_id,
+    )
+    if not doc:
+        return JSONResponse({"error": "document_not_found", "message": "Document not found"}, status_code=404)
+    if doc["processing_status"] != "completed":
+        return JSONResponse(
+            {"error": "document_not_found", "message": "Document not yet processed"},
+            status_code=404,
+        )
+
+    if user and doc["owner_id"] and doc["owner_id"] != user.user_id:
+        return JSONResponse({"error": "forbidden", "message": "Not your document"}, status_code=403)
+
+    from src.tutor.cache import get_cached_response, set_cached_response
+
+    doc_id_str = str(body.document_id)
+    if not body.session_id:
+        cached = await get_cached_response(redis_client, doc_id_str, body.query)
+        if cached:
+            return cached
+
+    from src.tutor.responder import generate_response
+    from src.tutor.session import get_session_history, store_exchange
+
+    history: list[dict[str, str]] = []
+    if body.session_id:
+        history = await get_session_history(redis_client, body.session_id)
+
+    retrieval_query = body.query
+    if history:
+        from src.tutor.rewriter import rewrite_follow_up
+        llm_client = get_llm_client()
+        retrieval_query = await rewrite_follow_up(body.query, history, llm_client)
+
+    from src.retrieval.searcher import hybrid_search
+
+    embedder = get_embedder()
+    chunks = await hybrid_search(retrieval_query, body.document_id, pool, embedder, body.top_k)
+
+    if not chunks:
+        return {
+            "answer": "No relevant content found in this textbook for your question.",
+            "explanation": [],
+            "example": None,
+            "citations": [],
+            "grounding_status": "insufficient",
+            "follow_up_question": None,
+            "insufficient_evidence": True,
+            "tokens_used": {"prompt": 0, "completion": 0},
+            "retrieval_scores": [],
+        }
+
+    try:
+        llm_client = get_llm_client()
+        response = await generate_response(body.query, chunks, llm_client, history)
+        resp_dict = response.model_dump()
+
+        if body.session_id:
+            await store_exchange(redis_client, body.session_id, body.query, response.answer)
+        else:
+            await set_cached_response(redis_client, doc_id_str, body.query, resp_dict)
+
+        return resp_dict
+    except Exception:
+        logger.exception("LLM call failed for query")
+        return JSONResponse({"error": "llm_unavailable", "message": "LLM service temporarily unavailable"}, status_code=503)
+
+
+# ── Voice ────────────────────────────────────────────────
+
+@v1.post("/voice/transcribe")
+async def transcribe_audio(
+    request: Request,
+    audio: UploadFile = File(...),
+    language: str = Form(default=""),
+):
+    redis_client = await _get_redis_or_503()
+    allowed, retry_after = await check_rate_limit(
+        redis_client, rate_limit_key(request, "transcribe"), settings.RATE_LIMIT_VOICE
+    )
+    if not allowed:
+        return JSONResponse(
+            {"error": "rate_limited", "message": "Too many requests", "retry_after": retry_after},
+            status_code=429,
+        )
+
+    stt = get_stt()
+    if not stt.available:
+        return JSONResponse({"error": "stt_unavailable", "message": "Speech-to-text service unavailable"}, status_code=503)
+
+    content = await audio.read()
+    if len(content) > 25 * 1024 * 1024:
+        return JSONResponse({"error": "invalid_audio", "message": "Audio file exceeds 25MB limit"}, status_code=400)
+
+    suffix = Path(audio.filename or "audio.wav").suffix
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+    tmp.write(content)
+    tmp.close()
+    tmp_path = Path(tmp.name)
+
+    try:
+        result = await stt.transcribe(tmp_path)
+        return {
+            "text": result.text,
+            "language": result.language,
+            "confidence": result.confidence,
+            "duration_seconds": result.duration_seconds,
+        }
+    except ValueError as e:
+        return JSONResponse({"error": "invalid_audio", "message": str(e)}, status_code=400)
+    except Exception:
+        logger.exception("STT transcription failed")
+        return JSONResponse({"error": "stt_unavailable", "message": "Transcription failed"}, status_code=503)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+@v1.post("/voice/synthesize")
+async def synthesize_speech(body: TTSRequest):
+    tts = get_tts()
+    vr = await voice_response(body.text, tts)
+
+    if vr.audio is not None:
+        return Response(content=vr.audio, media_type="audio/wav")
+
+    return {"text": vr.text, "audio": None, "message": "Text-to-speech currently unavailable"}
+
+
+# ── Mount v1 router ─────────────────────────────────────
+
+app.include_router(v1)
+
+
+# ── Legacy redirects (unversioned → /v1/) ───────────────
+
+@app.get("/health")
+async def health_legacy():
+    return JSONResponse(
+        {"message": "Use /v1/health", "redirect": "/v1/health"},
+        status_code=301,
+        headers={"Location": "/v1/health"},
+    )
+
+
+# ── Static files for frontend demo ─────────────────────
+
+frontend_dir = Path(__file__).parent.parent.parent / "frontend"
+if frontend_dir.exists():
+    app.mount("/", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
+
+
+# ── Helpers ──────────────────────────────────────────────
+
+async def _get_pool_or_503() -> asyncpg.Pool:
+    if state.pool is None:
+        raise RuntimeError("Database pool not initialized")
+    return state.pool
+
+
+async def _get_redis_or_503() -> aioredis.Redis:
+    if state.redis is None:
+        raise RuntimeError("Redis not initialized")
+    return state.redis

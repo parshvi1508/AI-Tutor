@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Tutor</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#0f172a;--surface:#1e293b;--border:#334155;--text:#e2e8f0;--muted:#94a3b8;--primary:#3b82f6;--primary-hover:#2563eb;--success:#22c55e;--error:#ef4444;--radius:8px}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);min-height:100vh;display:flex;flex-direction:column}
+header{background:var(--surface);border-bottom:1px solid var(--border);padding:12px 24px;display:flex;align-items:center;justify-content:space-between}
+header h1{font-size:18px;font-weight:600}
+#auth-section{display:flex;gap:8px;align-items:center;font-size:13px}
+#auth-section input{background:var(--bg);border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:var(--radius);font-size:13px;width:160px}
+.btn{background:var(--primary);color:#fff;border:none;padding:8px 16px;border-radius:var(--radius);cursor:pointer;font-size:13px;font-weight:500}
+.btn:hover{background:var(--primary-hover)}
+.btn-sm{padding:5px 12px;font-size:12px}
+.btn-outline{background:transparent;border:1px solid var(--border);color:var(--text)}
+.btn-outline:hover{background:var(--surface)}
+main{flex:1;display:flex;max-width:1200px;width:100%;margin:0 auto;gap:0}
+#sidebar{width:280px;background:var(--surface);border-right:1px solid var(--border);padding:16px;display:flex;flex-direction:column;gap:12px}
+#sidebar h2{font-size:14px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px}
+#upload-zone{border:2px dashed var(--border);border-radius:var(--radius);padding:24px;text-align:center;cursor:pointer;transition:border-color .2s}
+#upload-zone:hover{border-color:var(--primary)}
+#upload-zone.dragover{border-color:var(--primary);background:rgba(59,130,246,0.1)}
+#upload-zone p{font-size:13px;color:var(--muted)}
+#doc-list{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:4px}
+.doc-item{padding:10px 12px;border-radius:var(--radius);cursor:pointer;font-size:13px;transition:background .2s;display:flex;justify-content:space-between;align-items:center}
+.doc-item:hover{background:rgba(59,130,246,0.1)}
+.doc-item.active{background:rgba(59,130,246,0.2);border:1px solid var(--primary)}
+.doc-item .status{font-size:11px;padding:2px 6px;border-radius:4px}
+.status-completed{background:rgba(34,197,94,0.2);color:var(--success)}
+.status-processing{background:rgba(234,179,8,0.2);color:#eab308}
+.status-failed{background:rgba(239,68,68,0.2);color:var(--error)}
+#chat-area{flex:1;display:flex;flex-direction:column}
+#messages{flex:1;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:16px}
+.msg{max-width:85%;padding:12px 16px;border-radius:var(--radius);font-size:14px;line-height:1.6}
+.msg-user{align-self:flex-end;background:var(--primary);color:#fff;border-bottom-right-radius:2px}
+.msg-bot{align-self:flex-start;background:var(--surface);border:1px solid var(--border);border-bottom-left-radius:2px}
+.msg-bot .answer{margin-bottom:8px}
+.msg-bot .explanation{margin:8px 0;padding-left:16px;border-left:2px solid var(--primary)}
+.msg-bot .explanation li{margin:4px 0;font-size:13px;color:var(--muted)}
+.msg-bot .example{margin:8px 0;padding:8px 12px;background:rgba(59,130,246,0.1);border-radius:var(--radius);font-size:13px}
+.msg-bot .follow-up{margin-top:8px;font-style:italic;font-size:13px;color:var(--primary);cursor:pointer}
+.msg-bot .citations{margin-top:8px;font-size:12px;color:var(--muted)}
+.msg-loading{align-self:flex-start;color:var(--muted);font-size:13px}
+#input-bar{padding:16px 20px;border-top:1px solid var(--border);display:flex;gap:8px;align-items:center}
+#query-input{flex:1;background:var(--surface);border:1px solid var(--border);color:var(--text);padding:12px 16px;border-radius:var(--radius);font-size:14px;resize:none;min-height:44px;max-height:120px}
+#query-input:focus{outline:none;border-color:var(--primary)}
+#voice-btn{width:44px;height:44px;border-radius:50%;border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:18px;transition:all .2s}
+#voice-btn.recording{background:var(--error);border-color:var(--error);color:#fff;animation:pulse 1.5s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.5}}
+#no-doc{flex:1;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:15px;text-align:center;padding:40px}
+.hidden{display:none!important}
+#progress{margin-top:8px;font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <h1>AI Tutor</h1>
+  <div id="auth-section">
+    <div id="auth-logged-out">
+      <input id="auth-email" type="email" placeholder="Email">
+      <input id="auth-pass" type="password" placeholder="Password">
+      <button class="btn btn-sm" onclick="doLogin()">Login</button>
+      <button class="btn btn-sm btn-outline" onclick="doRegister()">Register</button>
+    </div>
+    <div id="auth-logged-in" class="hidden">
+      <span id="auth-user-email"></span>
+      <button class="btn btn-sm btn-outline" onclick="doLogout()">Logout</button>
+    </div>
+  </div>
+</header>
+<main>
+  <div id="sidebar">
+    <h2>Textbooks</h2>
+    <div id="upload-zone" ondrop="handleDrop(event)" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" onclick="document.getElementById('file-input').click()">
+      <p>Drop PDF here or click to upload</p>
+      <input type="file" id="file-input" accept=".pdf" style="display:none" onchange="handleFileSelect(event)">
+      <div id="progress"></div>
+    </div>
+    <div id="doc-list"></div>
+  </div>
+  <div id="chat-area">
+    <div id="no-doc"><p>Select a textbook to start asking questions</p></div>
+    <div id="messages" class="hidden"></div>
+    <div id="input-bar" class="hidden">
+      <textarea id="query-input" placeholder="Ask a question about your textbook..." rows="1" onkeydown="handleKey(event)"></textarea>
+      <button id="voice-btn" onclick="toggleVoice()" title="Voice input">&#127908;</button>
+      <button class="btn" onclick="sendQuery()">Send</button>
+    </div>
+  </div>
+</main>
+<script>
+const API = '/v1';
+let token = localStorage.getItem('token');
+let selectedDoc = null;
+let sessionId = null;
+let mediaRecorder = null;
+let isRecording = false;
+
+function headers() {
+  const h = {'Content-Type': 'application/json'};
+  if (token) h['Authorization'] = 'Bearer ' + token;
+  return h;
+}
+
+function uploadHeaders() {
+  const h = {};
+  if (token) h['Authorization'] = 'Bearer ' + token;
+  return h;
+}
+
+async function doRegister() {
+  const email = document.getElementById('auth-email').value;
+  const pass = document.getElementById('auth-pass').value;
+  if (!email || !pass) return;
+  try {
+    const r = await fetch(API + '/auth/register', {
+      method: 'POST', headers: headers(),
+      body: JSON.stringify({email, password: pass})
+    });
+    const d = await r.json();
+    if (d.access_token) {
+      token = d.access_token;
+      localStorage.setItem('token', token);
+      showLoggedIn(email);
+      loadDocs();
+    } else {
+      alert(d.message || 'Registration failed');
+    }
+  } catch(e) { alert('Registration failed: ' + e.message); }
+}
+
+async function doLogin() {
+  const email = document.getElementById('auth-email').value;
+  const pass = document.getElementById('auth-pass').value;
+  if (!email || !pass) return;
+  try {
+    const r = await fetch(API + '/auth/login', {
+      method: 'POST', headers: headers(),
+      body: JSON.stringify({email, password: pass})
+    });
+    const d = await r.json();
+    if (d.access_token) {
+      token = d.access_token;
+      localStorage.setItem('token', token);
+      showLoggedIn(email);
+      loadDocs();
+    } else {
+      alert(d.message || 'Login failed');
+    }
+  } catch(e) { alert('Login failed: ' + e.message); }
+}
+
+function doLogout() {
+  token = null;
+  localStorage.removeItem('token');
+  document.getElementById('auth-logged-out').classList.remove('hidden');
+  document.getElementById('auth-logged-in').classList.add('hidden');
+  loadDocs();
+}
+
+function showLoggedIn(email) {
+  document.getElementById('auth-logged-out').classList.add('hidden');
+  document.getElementById('auth-logged-in').classList.remove('hidden');
+  document.getElementById('auth-user-email').textContent = email;
+}
+
+async function checkAuth() {
+  if (!token) return;
+  try {
+    const r = await fetch(API + '/auth/me', {headers: headers()});
+    if (r.ok) {
+      const d = await r.json();
+      showLoggedIn(d.email);
+    } else {
+      token = null;
+      localStorage.removeItem('token');
+    }
+  } catch { token = null; localStorage.removeItem('token'); }
+}
+
+async function loadDocs() {
+  try {
+    const r = await fetch(API + '/documents', {headers: headers()});
+    const d = await r.json();
+    const list = document.getElementById('doc-list');
+    list.innerHTML = '';
+    (d.documents || []).forEach(doc => {
+      const el = document.createElement('div');
+      el.className = 'doc-item' + (selectedDoc === doc.document_id ? ' active' : '');
+      const statusClass = 'status-' + doc.status;
+      el.innerHTML = `<span>${doc.filename}</span><span class="status ${statusClass}">${doc.status}</span>`;
+      el.onclick = () => selectDoc(doc.document_id, doc.filename);
+      list.appendChild(el);
+    });
+  } catch(e) { console.error('Failed to load docs', e); }
+}
+
+function selectDoc(id, name) {
+  selectedDoc = id;
+  sessionId = 'sess_' + Date.now().toString(36);
+  document.getElementById('no-doc').classList.add('hidden');
+  document.getElementById('messages').classList.remove('hidden');
+  document.getElementById('input-bar').classList.remove('hidden');
+  document.getElementById('messages').innerHTML = `<div class="msg msg-bot"><div class="answer">Ready to help you learn from <strong>${name}</strong>. Ask me anything!</div></div>`;
+  loadDocs();
+}
+
+function handleDragOver(e) { e.preventDefault(); e.currentTarget.classList.add('dragover'); }
+function handleDragLeave(e) { e.currentTarget.classList.remove('dragover'); }
+function handleDrop(e) {
+  e.preventDefault();
+  e.currentTarget.classList.remove('dragover');
+  const file = e.dataTransfer.files[0];
+  if (file) uploadFile(file);
+}
+function handleFileSelect(e) { if (e.target.files[0]) uploadFile(e.target.files[0]); }
+
+async function uploadFile(file) {
+  if (!file.name.toLowerCase().endsWith('.pdf')) { alert('Only PDF files'); return; }
+  const progress = document.getElementById('progress');
+  progress.textContent = 'Uploading...';
+  const fd = new FormData();
+  fd.append('file', file);
+  try {
+    const r = await fetch(API + '/documents/upload', {method: 'POST', headers: uploadHeaders(), body: fd});
+    const d = await r.json();
+    if (r.ok || r.status === 202) {
+      progress.textContent = 'Processing...';
+      pollStatus(d.document_id);
+    } else {
+      progress.textContent = d.message || 'Upload failed';
+    }
+  } catch(e) { progress.textContent = 'Upload failed: ' + e.message; }
+}
+
+async function pollStatus(docId) {
+  const progress = document.getElementById('progress');
+  const check = async () => {
+    try {
+      const r = await fetch(API + '/documents/' + docId + '/status', {headers: headers()});
+      const d = await r.json();
+      if (d.status === 'completed') {
+        progress.textContent = '';
+        loadDocs();
+        selectDoc(docId, d.filename || 'Document');
+        return;
+      } else if (d.status === 'failed') {
+        progress.textContent = 'Processing failed: ' + (d.error_message || 'unknown');
+        loadDocs();
+        return;
+      }
+      progress.textContent = `Processing... ${d.total_pages || '?'} pages`;
+      setTimeout(check, 3000);
+    } catch { setTimeout(check, 5000); }
+  };
+  check();
+}
+
+function handleKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendQuery(); }
+}
+
+async function sendQuery() {
+  const input = document.getElementById('query-input');
+  const query = input.value.trim();
+  if (!query || !selectedDoc) return;
+  input.value = '';
+
+  const msgs = document.getElementById('messages');
+  msgs.innerHTML += `<div class="msg msg-user">${escapeHtml(query)}</div>`;
+  msgs.innerHTML += `<div class="msg msg-loading" id="loading">Thinking...</div>`;
+  msgs.scrollTop = msgs.scrollHeight;
+
+  try {
+    const r = await fetch(API + '/query', {
+      method: 'POST', headers: headers(),
+      body: JSON.stringify({document_id: selectedDoc, query, session_id: sessionId, top_k: 10})
+    });
+    const d = await r.json();
+    document.getElementById('loading')?.remove();
+
+    let html = `<div class="msg msg-bot">`;
+    html += `<div class="answer">${formatText(d.answer || d.message || 'No response')}</div>`;
+
+    if (d.explanation && d.explanation.length) {
+      html += `<ul class="explanation">`;
+      d.explanation.forEach(e => { html += `<li>${escapeHtml(e)}</li>`; });
+      html += `</ul>`;
+    }
+
+    if (d.example) {
+      html += `<div class="example">${formatText(d.example)}</div>`;
+    }
+
+    if (d.citations && d.citations.length) {
+      const pages = [...new Set(d.citations.flatMap(c => c.page_numbers))].sort((a,b) => a-b);
+      html += `<div class="citations">Sources: ${pages.map(p => 'Page ' + p).join(', ')}</div>`;
+    }
+
+    if (d.follow_up_question) {
+      html += `<div class="follow-up" onclick="askFollowUp(this.textContent)">${escapeHtml(d.follow_up_question)}</div>`;
+    }
+
+    html += `</div>`;
+    msgs.innerHTML += html;
+    msgs.scrollTop = msgs.scrollHeight;
+  } catch(e) {
+    document.getElementById('loading')?.remove();
+    msgs.innerHTML += `<div class="msg msg-bot" style="border-color:var(--error)">Error: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function askFollowUp(text) {
+  document.getElementById('query-input').value = text;
+  sendQuery();
+}
+
+async function toggleVoice() {
+  const btn = document.getElementById('voice-btn');
+  if (isRecording) {
+    isRecording = false;
+    btn.classList.remove('recording');
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    mediaRecorder = new MediaRecorder(stream);
+    const chunks = [];
+    mediaRecorder.ondataavailable = e => chunks.push(e.data);
+    mediaRecorder.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      const blob = new Blob(chunks, {type: 'audio/webm'});
+      const fd = new FormData();
+      fd.append('audio', blob, 'recording.webm');
+      try {
+        const r = await fetch(API + '/voice/transcribe', {method: 'POST', headers: uploadHeaders(), body: fd});
+        const d = await r.json();
+        if (d.text) {
+          document.getElementById('query-input').value = d.text;
+        }
+      } catch(e) { alert('Transcription failed: ' + e.message); }
+    };
+    mediaRecorder.start();
+    isRecording = true;
+    btn.classList.add('recording');
+  } catch(e) { alert('Microphone access denied'); }
+}
+
+function escapeHtml(s) {
+  const d = document.createElement('div');
+  d.textContent = s || '';
+  return d.innerHTML;
+}
+
+function formatText(s) {
+  return escapeHtml(s).replace(/\[Page (\d+)\]/g, '<strong>[Page $1]</strong>').replace(/\n/g, '<br>');
+}
+
+checkAuth();
+loadDocs();
+</script>
+</body>
+</html>

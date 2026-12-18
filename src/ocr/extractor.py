@@ -1,0 +1,172 @@
+import logging
+from pathlib import Path
+from uuid import UUID
+
+import fitz
+
+from src.config import settings
+from src.models.document import BoundingBox, OcrEngine, RawPage
+
+logger = logging.getLogger(__name__)
+
+MAX_FILE_SIZE = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+MAX_PAGES = settings.MAX_PDF_PAGES
+
+
+def _page_has_text_layer(page: fitz.Page) -> bool:
+    text = page.get_text("text").strip()
+    return len(text) > 50
+
+
+def _extract_pymupdf_page(page: fitz.Page, page_num: int) -> RawPage:
+    raw_text = page.get_text("text")
+    blocks = page.get_text("dict")["blocks"]
+    bboxes: list[BoundingBox] = []
+    for block in blocks:
+        if block.get("type") != 0:
+            continue
+        for line in block.get("lines", []):
+            for span in line.get("spans", []):
+                bbox = span["bbox"]
+                bboxes.append(BoundingBox(
+                    x=bbox[0],
+                    y=bbox[1],
+                    w=bbox[2] - bbox[0],
+                    h=bbox[3] - bbox[1],
+                    text=span["text"],
+                ))
+    return RawPage(
+        page_number=page_num,
+        raw_text=raw_text,
+        bounding_boxes=bboxes,
+        ocr_confidence=None,
+        ocr_engine=OcrEngine.PYMUPDF_TEXT_LAYER,
+    )
+
+
+_surya_models: dict | None = None
+
+
+def _get_surya_models() -> dict | None:
+    global _surya_models
+    if _surya_models is not None:
+        return _surya_models
+    try:
+        from surya.ocr import run_ocr  # noqa: F401
+        from surya.model.detection.model import load_model as load_det_model
+        from surya.model.detection.processor import load_processor as load_det_proc
+        from surya.model.recognition.model import load_model as load_rec_model
+        from surya.model.recognition.processor import load_processor as load_rec_proc
+
+        _surya_models = {
+            "det_model": load_det_model(),
+            "det_proc": load_det_proc(),
+            "rec_model": load_rec_model(),
+            "rec_proc": load_rec_proc(),
+        }
+        return _surya_models
+    except ImportError:
+        return None
+
+
+def _extract_surya_page(page: fitz.Page, page_num: int) -> RawPage:
+    models = _get_surya_models()
+    if models is None:
+        logger.warning("Surya not installed, returning empty text for scanned page %d", page_num)
+        return RawPage(
+            page_number=page_num,
+            raw_text="",
+            bounding_boxes=[],
+            ocr_confidence=0.0,
+            ocr_engine=OcrEngine.SURYA,
+        )
+
+    from surya.ocr import run_ocr
+
+    pix = page.get_pixmap(dpi=300)
+    from PIL import Image
+    img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+
+    results = run_ocr(
+        [img],
+        [["en"]],
+        models["det_model"],
+        models["det_proc"],
+        models["rec_model"],
+        models["rec_proc"],
+    )
+
+    bboxes: list[BoundingBox] = []
+    text_parts: list[str] = []
+    confidences: list[float] = []
+
+    for line in results[0].text_lines:
+        text_parts.append(line.text)
+        bbox = line.bbox
+        bboxes.append(BoundingBox(
+            x=bbox[0], y=bbox[1],
+            w=bbox[2] - bbox[0], h=bbox[3] - bbox[1],
+            text=line.text,
+        ))
+        confidences.append(line.confidence)
+
+    avg_confidence = sum(confidences) / len(confidences) if confidences else 0.0
+
+    return RawPage(
+        page_number=page_num,
+        raw_text="\n".join(text_parts),
+        bounding_boxes=bboxes,
+        ocr_confidence=avg_confidence,
+        ocr_engine=OcrEngine.SURYA,
+    )
+
+
+def extract_pdf_sync(file_path: Path, document_id: UUID) -> list[RawPage]:
+    file_size = file_path.stat().st_size
+    if file_size > MAX_FILE_SIZE:
+        raise ValueError(f"File exceeds {settings.MAX_UPLOAD_SIZE_MB}MB limit")
+
+    doc = fitz.open(str(file_path))
+    try:
+        if doc.is_encrypted:
+            raise ValueError("Password-protected PDFs are not supported")
+
+        page_count = len(doc)
+        if page_count > MAX_PAGES:
+            raise ValueError(f"PDF exceeds {MAX_PAGES} page limit ({page_count} pages)")
+        if page_count == 0:
+            return []
+
+        logger.info("Extracting %d pages from %s (doc %s)", page_count, file_path.name, document_id)
+        raw_pages: list[RawPage] = []
+
+        for i in range(page_count):
+            page = doc[i]
+            page_num = i + 1
+
+            if _page_has_text_layer(page):
+                raw_page = _extract_pymupdf_page(page, page_num)
+            else:
+                raw_page = _extract_surya_page(page, page_num)
+
+            if len(raw_page.raw_text) > 50_000:
+                logger.warning("Page %d exceeds 50k chars, truncating", page_num)
+                raw_page = raw_page.model_copy(
+                    update={"raw_text": raw_page.raw_text[:50_000]}
+                )
+
+            raw_pages.append(raw_page)
+
+        return raw_pages
+    finally:
+        doc.close()
+
+
+async def extract_pdf(file_path: Path, document_id: UUID) -> list[RawPage]:
+    import asyncio
+    from src.api.deps import process_pool
+
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(
+        process_pool, extract_pdf_sync, file_path, document_id,
+    )
