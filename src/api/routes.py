@@ -74,7 +74,11 @@ async def startup():
 
     to_recover = await recover_pending_documents(state.pool)
     for item in to_recover:
-        asyncio.create_task(_process_with_timeout(item["document_id"], item["pdf_path"], state.pool))
+        task = asyncio.create_task(
+            _process_with_timeout(item["document_id"], item["pdf_path"], state.pool)
+        )
+        state.background_tasks.add(task)
+        task.add_done_callback(state.background_tasks.discard)
 
     logger.info("Application started")
 

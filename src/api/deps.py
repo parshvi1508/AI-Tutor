@@ -33,6 +33,9 @@ class AppState:
     tts: TextToSpeech | None = None
     cross_encoder: object | None = None
 
+    def __init__(self) -> None:
+        self.background_tasks: set[asyncio.Task] = set()
+
 
 state = AppState()
 
