@@ -39,6 +39,12 @@ MAX_QUERY_TOKENS = 500
 RESPONSE_RESERVE = 1000
 MODEL_CONTEXT_WINDOW = 8192
 
+LEVEL_INSTRUCTIONS = {
+    "beginner": "The student is a beginner: avoid jargon, define any technical term you use, and prefer simple everyday analogies.",
+    "intermediate": "The student has working knowledge of the subject: you can use standard terminology without redefining basics.",
+    "advanced": "The student is advanced: be concise, use precise technical terminology, and skip introductory-level explanation.",
+}
+
 _encoder = tiktoken.get_encoding("cl100k_base")
 
 
@@ -70,31 +76,44 @@ def build_prompt(
     chunks: list[RetrievalResult],
     system_template: str = SYSTEM_PROMPT,
     history: list[dict[str, str]] | None = None,
+    learning_level: str | None = None,
 ) -> tuple[list[dict[str, str]], int]:
-    context_text = _format_chunk_context(chunks)
-    system_content = system_template.format(context=context_text)
-
     query = _truncate_to_tokens(query, MAX_QUERY_TOKENS)
+    query_tokens = _count_tokens(query)
 
-    messages: list[dict[str, str]] = [
-        {"role": "system", "content": system_content},
-    ]
+    level_instruction = LEVEL_INSTRUCTIONS.get(learning_level or "", "")
+    boilerplate_tokens = _count_tokens(system_template.format(context="")) + _count_tokens(level_instruction)
 
-    total_tokens = _count_tokens(system_content)
-
+    trimmed_history: list[dict[str, str]] = []
+    history_tokens = 0
     if history:
-        history_tokens = 0
-        trimmed: list[dict[str, str]] = []
         for msg in reversed(history):
             t = _count_tokens(msg["content"])
             if history_tokens + t > HISTORY_TOKEN_BUDGET:
                 break
-            trimmed.insert(0, msg)
+            trimmed_history.insert(0, msg)
             history_tokens += t
-        messages.extend(trimmed)
-        total_tokens += history_tokens
 
+    # Each piece (chunk context, history, query) is already capped on its
+    # own, but those caps can still sum past the model's real context
+    # window -- e.g. a multi-hop query's 5000-token chunk budget plus full
+    # history plus a long query already exceeds MODEL_CONTEXT_WINDOW=8192,
+    # which would otherwise surface as a hard context_length_exceeded error
+    # from the LLM provider. Budget the context text against what's actually
+    # left after everything else (incl. the reserved response space), not
+    # against its own independent default.
+    reserved = boilerplate_tokens + history_tokens + query_tokens + RESPONSE_RESERVE
+    context_budget = max(MODEL_CONTEXT_WINDOW - reserved, 0)
+
+    context_text = _format_chunk_context(chunks)
+    context_text = _truncate_to_tokens(context_text, context_budget)
+    system_content = system_template.format(context=context_text)
+    if level_instruction:
+        system_content = f"{system_content}\n\n{level_instruction}"
+
+    messages: list[dict[str, str]] = [{"role": "system", "content": system_content}]
+    messages.extend(trimmed_history)
     messages.append({"role": "user", "content": query})
-    total_tokens += _count_tokens(query)
 
+    total_tokens = _count_tokens(system_content) + history_tokens + query_tokens
     return messages, total_tokens

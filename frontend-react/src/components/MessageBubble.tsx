@@ -1,6 +1,7 @@
 import { Loader2 } from 'lucide-react'
 import type { Citation } from '../lib/types'
 import { CitationChip } from './CitationChip'
+import { VoicePlayback } from './VoicePlayback'
 
 export interface ChatMessage {
   id: string
@@ -17,9 +18,11 @@ export interface ChatMessage {
 export function MessageBubble({
   message,
   onFollowUpClick,
+  onCitationClick,
 }: {
   message: ChatMessage
   onFollowUpClick?: (q: string) => void
+  onCitationClick?: (pageNumbers: number[]) => void
 }) {
   const isUser = message.role === 'user'
 
@@ -67,10 +70,13 @@ export function MessageBubble({
         {message.citations && message.citations.length > 0 && (
           <div className="mt-3 flex flex-wrap gap-1.5">
             {message.citations.map((c, i) => (
-              <CitationChip key={i} citation={c} />
+              <CitationChip key={i} citation={c} onClick={() => onCitationClick?.(c.page_numbers)} />
             ))}
           </div>
         )}
+
+        {/* Voice playback */}
+        {!message.streaming && message.text && <VoicePlayback text={message.text} />}
 
         {/* Grounding warning */}
         {message.groundingStatus === 'insufficient' && (

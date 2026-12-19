@@ -6,6 +6,7 @@ from src.indexing.chunker import (
     MAX_CHUNK_TOKENS,
     MIN_CHUNK_TOKENS,
     _count_tokens,
+    _split_by_tokens,
     chunk_document,
 )
 from src.models.document import BlockType, ContentBlock
@@ -95,3 +96,57 @@ class TestChunkDocument:
         ]
         chunks = await chunk_document(uuid4(), blocks)
         assert len(chunks) >= 1
+
+    @pytest.mark.asyncio
+    async def test_tiny_trailing_section_not_merged_into_unrelated_heading(self):
+        # A short section (e.g. "## Summary") right after a large, unrelated
+        # one must stay its own chunk with its own heading, not get folded
+        # into the chapter before it just because it's under MIN_CHUNK_TOKENS.
+        big_content = "This is dense chapter content with real substance. " * 80
+        blocks = [
+            _block("Chapter 1", BlockType.HEADING, page=1, seq=0),
+            ContentBlock(
+                block_type=BlockType.PARAGRAPH,
+                content=big_content,
+                page_number=1,
+                sequence_order=1,
+                parent_heading="Chapter 1",
+                confidence=1.0,
+            ),
+            _block("Summary", BlockType.HEADING, page=2, seq=2),
+            ContentBlock(
+                block_type=BlockType.PARAGRAPH,
+                content="Tiny summary.",
+                page_number=2,
+                sequence_order=3,
+                parent_heading="Summary",
+                confidence=1.0,
+            ),
+        ]
+        chunks = await chunk_document(uuid4(), blocks)
+        headings = {c.parent_heading for c in chunks}
+        assert "Chapter 1" in headings
+        assert "Summary" in headings
+
+    @pytest.mark.asyncio
+    async def test_oversized_block_without_sentence_boundaries_still_splits(self):
+        # No ". "-then-capital pattern anywhere, so _split_at_sentences alone
+        # would return the whole thing as one unsplit, oversized part; the
+        # token-window backstop must still cap it.
+        long_text = ", ".join(f"item{i}" for i in range(2000))
+        blocks = [_block(long_text)]
+        chunks = await chunk_document(uuid4(), blocks)
+        for chunk in chunks:
+            assert chunk.token_count <= MAX_CHUNK_TOKENS + MIN_CHUNK_TOKENS
+
+
+class TestSplitByTokens:
+    def test_short_text_unsplit(self):
+        assert _split_by_tokens("hello world", 100) == ["hello world"]
+
+    def test_splits_on_token_windows(self):
+        text = " ".join(f"word{i}" for i in range(500))
+        parts = _split_by_tokens(text, 100)
+        assert len(parts) > 1
+        for part in parts:
+            assert _count_tokens(part) <= 100

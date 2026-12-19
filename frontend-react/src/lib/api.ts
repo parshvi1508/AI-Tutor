@@ -1,18 +1,60 @@
 export const BASE = import.meta.env.VITE_API_URL ?? ''
 
-function getToken(): string | null {
+interface StoredAuth {
+  access_token: string
+  refresh_token: string
+  [key: string]: unknown
+}
+
+function getAuth(): StoredAuth | null {
   const raw = localStorage.getItem('auth')
   if (!raw) return null
   try {
-    return JSON.parse(raw).access_token
+    return JSON.parse(raw)
   } catch {
     return null
   }
 }
 
+function getToken(): string | null {
+  return getAuth()?.access_token ?? null
+}
+
+// Concurrent requests that 401 at the same time must share one refresh call,
+// not each trigger their own (which would race on localStorage and burn the
+// refresh token's single use against the backend's /auth/refresh endpoint).
+let refreshPromise: Promise<string | null> | null = null
+
+async function refreshAccessToken(): Promise<string | null> {
+  const auth = getAuth()
+  if (!auth?.refresh_token) return null
+
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      try {
+        const res = await fetch(`${BASE}/v1/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: auth.refresh_token }),
+        })
+        if (!res.ok) return null
+        const data = await res.json()
+        localStorage.setItem('auth', JSON.stringify({ ...auth, access_token: data.access_token }))
+        return data.access_token as string
+      } catch {
+        return null
+      }
+    })().finally(() => {
+      refreshPromise = null
+    })
+  }
+  return refreshPromise
+}
+
 async function request<T>(
   path: string,
   opts: RequestInit = {},
+  isRetry = false,
 ): Promise<T> {
   const token = getToken()
   const headers: Record<string, string> = {
@@ -24,9 +66,20 @@ async function request<T>(
   }
 
   const res = await fetch(`${BASE}${path}`, { ...opts, headers })
-  const isAuthEndpoint = path.startsWith('/v1/auth/login') || path.startsWith('/v1/auth/register')
+  const isAuthEndpoint =
+    path.startsWith('/v1/auth/login') ||
+    path.startsWith('/v1/auth/register') ||
+    path.startsWith('/v1/auth/refresh')
 
   if (res.status === 401 && !isAuthEndpoint) {
+    // An expired access token shouldn't force a re-login if the refresh
+    // token is still good: try one silent refresh-and-retry before giving up.
+    if (!isRetry) {
+      const newToken = await refreshAccessToken()
+      if (newToken) {
+        return request<T>(path, opts, true)
+      }
+    }
     localStorage.removeItem('auth')
     window.location.href = '/login'
     throw new Error('Unauthorized')
@@ -77,6 +130,16 @@ export const api = {
     return request<import('./types').DocumentStatus>(`/v1/documents/${id}/status`)
   },
 
+  async documentFileUrl(id: string): Promise<string> {
+    const token = getToken()
+    const res = await fetch(`${BASE}/v1/documents/${id}/file`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+    if (!res.ok) throw new Error(`Failed to load PDF: ${res.status}`)
+    const blob = await res.blob()
+    return URL.createObjectURL(blob)
+  },
+
   deleteDocument(id: string) {
     return request(`/v1/documents/${id}`, { method: 'DELETE' })
   },
@@ -88,6 +151,7 @@ export const api = {
         document_id: documentId,
         query,
         session_id: sessionId || undefined,
+        learning_level: localStorage.getItem('learning_level') || undefined,
       }),
     })
   },

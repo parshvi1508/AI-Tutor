@@ -5,12 +5,29 @@ import pytest
 
 _env_file = Path(__file__).parent.parent / ".env"
 if _env_file.exists():
-    from dotenv import load_dotenv
+    from dotenv import dotenv_values
 
-    load_dotenv(_env_file, override=False)
+    # NOT load_dotenv(): that would set DATABASE_URL/REDIS_URL from .env
+    # straight into os.environ (load_dotenv's override=False only skips a
+    # key already present, and at this point neither is) -- meaning every
+    # test run's fixture teardown (DELETE FROM users/documents/chunks/...,
+    # redis FLUSHDB) ran against this project's real Neon database and real
+    # Upstash Redis instance, not a test one. DATABASE_URL/REDIS_URL are
+    # deliberately never taken from .env here; everything else (e.g.
+    # LLM_API_KEY, needed by tests/test_e2e_pipeline.py for a real Groq
+    # call) still loads normally.
+    for _key, _value in dotenv_values(_env_file).items():
+        if _key in ("DATABASE_URL", "REDIS_URL") or _value is None:
+            continue
+        os.environ.setdefault(_key, _value)
 
-os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost:5432/test")
-os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
+# TEST_DATABASE_URL/TEST_REDIS_URL must point at instances dedicated to
+# tests (e.g. a separate Neon branch, a local/Docker Postgres and Redis) --
+# never set these to the app's own DATABASE_URL/REDIS_URL. Left unset, tests
+# fail loudly on a connection error instead of silently running destructive
+# cleanup against production data.
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", "postgresql://test:test@localhost:5432/test")
+os.environ["REDIS_URL"] = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/1")
 os.environ.setdefault("LLM_API_KEY", "test-key")
 os.environ.setdefault("LLM_BASE_URL", "http://localhost:11434/v1")
 os.environ.setdefault("PROCESS_DOCUMENT_INLINE", "true")

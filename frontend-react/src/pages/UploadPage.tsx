@@ -13,6 +13,7 @@ export function UploadPage() {
   const [docId, setDocId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [dragActive, setDragActive] = useState(false)
+  const [lowConfidencePages, setLowConfidencePages] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const navigate = useNavigate()
 
@@ -41,19 +42,34 @@ export function UploadPage() {
 
   useEffect(() => {
     if (stage !== 'processing' || !docId) return
+
+    const POLL_INTERVAL_MS = 2000
     const MAX_CONSECUTIVE_FAILURES = 5
+    const MAX_WAIT_MS = 10 * 60 * 1000 // give up after 10 minutes of "still processing"
+    const startedAt = Date.now()
     let consecutiveFailures = 0
-    const interval = setInterval(async () => {
+    let cancelled = false
+    let timeoutId: ReturnType<typeof setTimeout> | undefined
+
+    // Recursive setTimeout, not setInterval: a setInterval callback fires on
+    // a fixed clock regardless of whether the previous request finished, so
+    // a slow network could pile up overlapping documentStatus calls. This
+    // schedules the next poll only after the current one settles.
+    async function poll() {
+      if (cancelled) return
       try {
-        const status = await api.documentStatus(docId)
+        const status = await api.documentStatus(docId!)
+        if (cancelled) return
         consecutiveFailures = 0
         if (status.status === 'completed') {
+          setLowConfidencePages(status.low_confidence_pages || 0)
           setStage('completed')
-          clearInterval(interval)
-        } else if (status.status === 'failed') {
+          return
+        }
+        if (status.status === 'failed') {
           setError(status.error_message || 'Processing failed')
           setStage('failed')
-          clearInterval(interval)
+          return
         }
       } catch (err) {
         consecutiveFailures += 1
@@ -64,11 +80,24 @@ export function UploadPage() {
               : 'Lost connection while checking status',
           )
           setStage('failed')
-          clearInterval(interval)
+          return
         }
       }
-    }, 2000)
-    return () => clearInterval(interval)
+
+      if (Date.now() - startedAt >= MAX_WAIT_MS) {
+        setError('Still processing after 10 minutes. It may still finish -- check back from your document list.')
+        setStage('failed')
+        return
+      }
+
+      timeoutId = setTimeout(poll, POLL_INTERVAL_MS)
+    }
+
+    timeoutId = setTimeout(poll, POLL_INTERVAL_MS)
+    return () => {
+      cancelled = true
+      if (timeoutId) clearTimeout(timeoutId)
+    }
   }, [stage, docId])
 
   const stageIndex = STAGES.indexOf(stage as typeof STAGES[number])
@@ -159,6 +188,13 @@ export function UploadPage() {
               style={{ width: `${stage === 'completed' ? 100 : stage === 'processing' ? 60 : 30}%` }}
             />
           </div>
+
+          {stage === 'completed' && lowConfidencePages > 0 && (
+            <p className="mt-4 rounded-lg bg-peach/15 px-3 py-2 text-xs text-ink/70">
+              {lowConfidencePages} page{lowConfidencePages === 1 ? '' : 's'} had uncertain OCR quality --
+              answers citing those pages may be less reliable.
+            </p>
+          )}
 
           {stage === 'completed' && docId && (
             <button

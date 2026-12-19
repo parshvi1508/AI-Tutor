@@ -50,7 +50,10 @@ async def rewrite_follow_up(
         )
         rewritten = (completion.choices[0].message.content or "").strip()
         if rewritten and len(rewritten) < 2000:
-            logger.debug("Rewrote '%s' → '%s'", question[:50], rewritten[:50])
+            # Never log student question/answer text (spec: no questions or
+            # personal information in logs) -- lengths are enough to debug
+            # this path without capturing content a log aggregator would store.
+            logger.debug("Rewrote follow-up query (%d chars -> %d chars)", len(question), len(rewritten))
             return rewritten
     except Exception:
         logger.warning("Query rewrite failed, using original", exc_info=True)

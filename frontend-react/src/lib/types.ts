@@ -25,6 +25,7 @@ export interface DocumentStatus {
   status: string
   total_pages: number | null
   chunks_count: number
+  low_confidence_pages: number
   error_message: string | null
   created_at: string
 }

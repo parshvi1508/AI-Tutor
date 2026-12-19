@@ -115,10 +115,6 @@ async def register(request: Request):
     pool = await _get_pool_or_503()
     body = RegisterRequest(**(await request.json()))
 
-    existing = await pool.fetchval("SELECT 1 FROM users WHERE email = $1", body.email)
-    if existing:
-        return JSONResponse({"error": "conflict", "message": "Email already registered"}, status_code=409)
-
     from passlib.hash import bcrypt
 
     password_hash = bcrypt.hash(body.password)
@@ -131,17 +127,25 @@ async def register(request: Request):
 
     role = UserRole.STUDENT
 
-    user_id = await pool.fetchval(
-        """
-        INSERT INTO users (email, password_hash, role, institution_id)
-        VALUES ($1, $2, $3, $4)
-        RETURNING user_id
-        """,
-        body.email,
-        password_hash,
-        role.value,
-        body.institution_id,
-    )
+    # No SELECT-then-INSERT: two concurrent registrations for the same email
+    # could both pass a pre-check before either commits. Let the DB's own
+    # UNIQUE(email) constraint be the single source of truth and catch its
+    # violation, so the race resolves to one 201 and one 409 instead of a
+    # possible double-insert or an unhandled 500.
+    try:
+        user_id = await pool.fetchval(
+            """
+            INSERT INTO users (email, password_hash, role, institution_id)
+            VALUES ($1, $2, $3, $4)
+            RETURNING user_id
+            """,
+            body.email,
+            password_hash,
+            role.value,
+            body.institution_id,
+        )
+    except asyncpg.UniqueViolationError:
+        return JSONResponse({"error": "conflict", "message": "Email already registered"}, status_code=409)
 
     access = create_access_token(user_id, role.value)
     refresh = create_refresh_token(user_id)
@@ -379,6 +383,13 @@ async def upload_document(
             status_code=400,
         )
 
+    # The filename check above only looks at the extension -- any file
+    # renamed to .pdf would otherwise pass straight through to storage, a DB
+    # row, and the OCR pipeline before failing deep inside it. A real PDF's
+    # bytes always start with this magic; this rejects non-PDFs immediately.
+    if not content.startswith(b"%PDF-"):
+        return JSONResponse({"error": "invalid_file", "message": "File is not a valid PDF"}, status_code=400)
+
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
     tmp.write(content)
     tmp.close()
@@ -459,7 +470,11 @@ async def upload_document(
 
 @v1.get("/documents/{document_id}/status")
 async def document_status(document_id: UUID, request: Request):
-    pool = await get_read_pool()
+    # Primary, not the replica: a client typically polls this right after
+    # upload, and replication lag could otherwise make a just-inserted
+    # document (and its true owner_id) briefly invisible — a false 404, or
+    # worse, a stale owner_id check letting the wrong read through.
+    pool = await _get_pool_or_503()
 
     user = require_auth(request)
     if isinstance(user, JSONResponse):
@@ -468,10 +483,13 @@ async def document_status(document_id: UUID, request: Request):
         """
         SELECT d.document_id, d.processing_status, d.total_pages, d.error_message,
                d.upload_timestamp, d.owner_id,
-               (SELECT count(*) FROM chunks c WHERE c.document_id = d.document_id) as chunks_count
+               (SELECT count(*) FROM chunks c WHERE c.document_id = d.document_id) as chunks_count,
+               (SELECT count(*) FROM pages p
+                WHERE p.document_id = d.document_id AND p.ocr_confidence < $2) as low_confidence_pages
         FROM documents d WHERE d.document_id = $1
         """,
         document_id,
+        settings.LOW_CONFIDENCE_OCR_THRESHOLD,
     )
     if not row:
         return JSONResponse({"error": "not_found", "message": "Document not found"}, status_code=404)
@@ -484,14 +502,44 @@ async def document_status(document_id: UUID, request: Request):
         "status": row["processing_status"],
         "total_pages": row["total_pages"],
         "chunks_count": row["chunks_count"],
+        # Surfaces pages OCR itself was unsure about -- AI_TUTOR_CONSTRAINTS
+        # #10 (disclose insufficient evidence) extends to telling the student
+        # which pages' extracted text may simply be wrong, not just which
+        # pages exist.
+        "low_confidence_pages": row["low_confidence_pages"],
         "error_message": row["error_message"],
         "created_at": row["upload_timestamp"].isoformat(),
     }
 
 
+@v1.get("/documents/{document_id}/file")
+async def document_file(document_id: UUID, request: Request):
+    """Serves the original PDF so a clicked citation can jump straight to its
+    page (browsers' built-in PDF viewers honour a #page=N URL fragment)."""
+    pool = await _get_pool_or_503()
+
+    user = require_auth(request)
+    if isinstance(user, JSONResponse):
+        return user
+
+    row = await pool.fetchrow("SELECT owner_id FROM documents WHERE document_id = $1", document_id)
+    if not row:
+        return JSONResponse({"error": "not_found", "message": "Document not found"}, status_code=404)
+    if row["owner_id"] and row["owner_id"] != user.user_id:
+        return JSONResponse({"error": "forbidden", "message": "Not your document"}, status_code=403)
+
+    pdf_path = Path(settings.PDF_STORAGE_DIR) / f"{document_id}.pdf"
+    if not pdf_path.is_file():
+        return JSONResponse({"error": "not_found", "message": "PDF file not available"}, status_code=404)
+
+    return Response(content=pdf_path.read_bytes(), media_type="application/pdf")
+
+
 @v1.get("/documents")
 async def list_documents(request: Request):
-    pool = await get_read_pool()
+    # Primary: this filters by owner_id, and a user listing their documents
+    # right after uploading one should see it, not a replication-lagged view.
+    pool = await _get_pool_or_503()
     user = require_auth(request)
     if isinstance(user, JSONResponse):
         return user
@@ -533,6 +581,21 @@ async def delete_document(document_id: UUID, request: Request):
 
     if result == "DELETE 0":
         return JSONResponse({"error": "not_found", "message": "Document not found"}, status_code=404)
+
+    # The DELETE above cascades to pages/content_blocks/chunks (and so their
+    # embeddings) at the DB level, but the PDF on disk and Redis state are
+    # outside that transaction and need their own cleanup.
+    pdf_path = Path(settings.PDF_STORAGE_DIR) / f"{document_id}.pdf"
+    pdf_path.unlink(missing_ok=True)
+
+    redis_client = state.redis
+    if redis_client is not None:
+        from src.tutor.cache import invalidate_document_cache
+        from src.tutor.session import invalidate_document_sessions
+
+        await invalidate_document_cache(redis_client, str(document_id))
+        await invalidate_document_sessions(redis_client, document_id)
+
     return Response(status_code=204)
 
 
@@ -624,7 +687,7 @@ async def query_textbook(request: Request, body: QueryRequest):
 
     try:
         llm_client = get_llm_client()
-        response = await generate_response(body.query, chunks, llm_client, history)
+        response = await generate_response(body.query, chunks, llm_client, history, learning_level=body.learning_level)
         resp_dict = response.model_dump()
 
         if body.session_id:
@@ -710,7 +773,17 @@ async def query_stream(request: Request, body: QueryRequest):
         from src.tutor.streamer import stream_response
 
         llm_client = get_llm_client()
-        async for event in stream_response(body.query, chunks, llm_client, history):
+        async for event in stream_response(
+            body.query,
+            chunks,
+            llm_client,
+            history,
+            redis_client=redis_client,
+            user_id=user.user_id,
+            document_id=body.document_id,
+            session_id=body.session_id,
+            learning_level=body.learning_level,
+        ):
             yield event
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
@@ -725,6 +798,10 @@ async def transcribe_audio(
     audio: UploadFile = File(...),
     language: str = Form(default=""),
 ):
+    user = require_auth(request)
+    if isinstance(user, JSONResponse):
+        return user
+
     redis_client = await _get_redis_or_503()
     allowed, retry_after = await check_rate_limit(
         redis_client, rate_limit_key(request, "transcribe"), settings.RATE_LIMIT_VOICE
@@ -769,7 +846,21 @@ async def transcribe_audio(
 
 
 @v1.post("/voice/synthesize")
-async def synthesize_speech(body: TTSRequest):
+async def synthesize_speech(request: Request, body: TTSRequest):
+    user = require_auth(request)
+    if isinstance(user, JSONResponse):
+        return user
+
+    redis_client = await _get_redis_or_503()
+    allowed, retry_after = await check_rate_limit(
+        redis_client, rate_limit_key(request, "synthesize"), settings.RATE_LIMIT_VOICE
+    )
+    if not allowed:
+        return JSONResponse(
+            {"error": "rate_limited", "message": "Too many requests", "retry_after": retry_after},
+            status_code=429,
+        )
+
     tts = get_tts()
     vr = await voice_response(body.text, tts)
 

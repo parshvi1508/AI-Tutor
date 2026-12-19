@@ -140,36 +140,51 @@ async def hybrid_search(
 
     tracer = get_tracer()
 
+    query_embedding: list[float] | None = None
     if query_embedding_override is not None:
         query_embedding = query_embedding_override
     else:
         tokens = enc.encode(normalized)
         truncated_for_embed = enc.decode(tokens[:MAX_QUERY_TOKENS])
-        with tracer.start_as_current_span("embedding.encode_query"):
-            query_embedding = await loop.run_in_executor(
-                thread_pool,
-                embedder.embed_query_sync,
-                truncated_for_embed,
-            )
+        try:
+            with tracer.start_as_current_span("embedding.encode_query"):
+                query_embedding = await loop.run_in_executor(
+                    thread_pool,
+                    embedder.embed_query_sync,
+                    truncated_for_embed,
+                )
+        except Exception:
+            # Embedding model unavailable/erroring: fall back to keyword-only
+            # retrieval instead of failing the whole query (spec 4.1: hybrid
+            # retrieval should degrade, not hard-fail, when one leg breaks).
+            logger.exception("Query embedding failed; falling back to keyword-only search")
 
     with tracer.start_as_current_span("retrieval.hybrid_search"):
-        semantic_results, keyword_results = await asyncio.gather(
-            _semantic_search(query_embedding, document_id, pool),
-            _keyword_search(normalized, document_id, pool),
-        )
+        if query_embedding is not None:
+            semantic_results, keyword_results = await asyncio.gather(
+                _semantic_search(query_embedding, document_id, pool),
+                _keyword_search(normalized, document_id, pool),
+            )
+        else:
+            semantic_results = []
+            keyword_results = await _keyword_search(normalized, document_id, pool)
 
         fused = reciprocal_rank_fusion(semantic_results, keyword_results)
 
         if cross_encoder is not None:
-            with tracer.start_as_current_span("retrieval.cross_encoder_rerank"):
-                top_candidates = fused[:20]
-                fused = await loop.run_in_executor(
-                    thread_pool,
-                    cross_encoder.rerank_sync,
-                    query,
-                    top_candidates,
-                    top_k,
-                )
+            try:
+                with tracer.start_as_current_span("retrieval.cross_encoder_rerank"):
+                    top_candidates = fused[:20]
+                    fused = await loop.run_in_executor(
+                        thread_pool,
+                        cross_encoder.rerank_sync,
+                        query,
+                        top_candidates,
+                        top_k,
+                    )
+            except Exception:
+                logger.exception("Cross-encoder reranking failed; falling back to RRF-fused order")
+                fused = fused[:top_k]
         else:
             fused = fused[:top_k]
 
@@ -228,15 +243,22 @@ async def retrieve_for_query(
             from src.api.deps import thread_pool
 
             loop = asyncio.get_running_loop()
-            hyde_embedding = await loop.run_in_executor(thread_pool, embedder.embed_query_sync, hyde_passage)
-            return await hybrid_search(
-                query,
-                document_id,
-                pool,
-                embedder,
-                top_k,
-                cross_encoder=cross_encoder,
-                query_embedding_override=hyde_embedding,
-            )
+            try:
+                hyde_embedding = await loop.run_in_executor(thread_pool, embedder.embed_query_sync, hyde_passage)
+            except Exception:
+                # Fall through to plain hybrid_search below, which embeds the
+                # query itself and degrades to keyword-only on its own if
+                # that also fails.
+                logger.exception("HyDE embedding failed; falling back to plain hybrid search")
+            else:
+                return await hybrid_search(
+                    query,
+                    document_id,
+                    pool,
+                    embedder,
+                    top_k,
+                    cross_encoder=cross_encoder,
+                    query_embedding_override=hyde_embedding,
+                )
 
     return await hybrid_search(query, document_id, pool, embedder, top_k, cross_encoder=cross_encoder)

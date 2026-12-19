@@ -1,31 +1,40 @@
-fastapi
-uvicorn[standard]
-asyncpg
-redis
-pydantic
-pydantic-settings
-openai
-sentence-transformers
-tiktoken
-PyMuPDF
+# Pinned to exact versions verified installed and working together in this
+# project's dev environment (confirmed via the full test suite + a real
+# Groq/Neon/Upstash e2e run). Unpinned deps are how prometheus-fastapi-
+# instrumentator silently drifted to an incompatible FastAPI and broke every
+# single API request in production before this pass -- don't remove pins
+# without re-verifying the new combination the same way.
+fastapi==0.141.1
+uvicorn[standard]==0.52.4
+asyncpg==0.32.0
+redis==8.2.0
+pydantic==2.13.5
+pydantic-settings==2.16.4
+openai==1.82.1
+sentence-transformers==6.3.0
+tiktoken==0.14.0
+PyMuPDF==2.3
 surya-ocr>=0.14.0,<0.15.0  # pinned: code targets the detection/recognition predictor API (verified against 0.14.6)
+# faster-whisper, kokoro-onnx and camelot-py[base] are not installed in this
+# sandbox (heavy ML/native deps) and could not be verified here -- pin them
+# to a known-working version from a real install before deploying with
+# voice or table-extraction features enabled.
 faster-whisper
 kokoro-onnx
-pgvector
-numpy
-python-multipart
-email-validator
-python-jose[cryptography]
-passlib[bcrypt]
-gunicorn
-structlog
-prometheus-client
+numpy==2.5.2
+python-multipart==0.0.6
+email-validator==2.1.0
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+gunicorn==23.0.0
+structlog==23.2.0
+prometheus-client==0.23.1
 prometheus-fastapi-instrumentator>=8.0.0
-opentelemetry-api
-opentelemetry-sdk
-opentelemetry-instrumentation-fastapi
+opentelemetry-api==1.46.2
+opentelemetry-sdk==1.46.2
+opentelemetry-instrumentation-fastapi==0.67b2
 opentelemetry-exporter-otlp-proto-http
-opencv-python-headless
+opencv-python-headless==4.14.0.94
 camelot-py[base]
 # pix2tex: optional LaTeX-from-image extraction for equation blocks (torch-based,
 # large install). Lazily imported in src/ocr/equations.py; equation extraction

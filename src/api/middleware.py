@@ -37,15 +37,23 @@ async def check_rate_limit(
     limit: int,
     window: int = 60,
 ) -> tuple[bool, int]:
-    current = await redis_client.get(key)
-    if current is not None and int(current) >= limit:
-        ttl = await redis_client.ttl(key)
-        return False, max(ttl, 1)
-
+    # Increment first, decide after: a separate GET-then-INCR (the previous
+    # shape) lets N concurrent requests all read a count under the limit
+    # before any of them increments, so a burst can sail straight past it.
+    # INCR itself is atomic on the Redis server regardless of how many
+    # clients call it concurrently, so checking its returned value is race-free.
     pipe = redis_client.pipeline()
     pipe.incr(key)
-    pipe.expire(key, window)
-    await pipe.execute()
+    pipe.ttl(key)
+    count, ttl = await pipe.execute()
+
+    if ttl < 0:
+        # First increment for this window (no TTL set yet).
+        await redis_client.expire(key, window)
+        ttl = window
+
+    if count > limit:
+        return False, max(ttl, 1)
     return True, 0
 
 

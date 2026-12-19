@@ -14,11 +14,28 @@ MAX_CHUNK_TOKENS = 800
 
 _encoder = tiktoken.get_encoding("cl100k_base")
 
+# Sentence-boundary heuristic. Works for scripts with a Latin-style
+# period-space-then-capital pattern; it simply never matches in text with no
+# such pattern (CJK, Devanagari, run-on equation/list text, text using "。"
+# instead of ". ") — in that case `_split_at_sentences` returns the text as
+# one unsplit part, which can still exceed MAX_CHUNK_TOKENS. _split_by_tokens
+# below is the Unicode-safe hard backstop for exactly that case: it operates
+# on token boundaries via tiktoken, not on script-specific punctuation.
 _SENTENCE_SPLIT = re.compile(r"(?<=\. )(?=[A-Z])")
 
 
 def _count_tokens(text: str) -> int:
     return len(_encoder.encode(text))
+
+
+def _split_by_tokens(text: str, max_tokens: int) -> list[str]:
+    """Hard, script-agnostic split on raw token windows (same encode/decode
+    technique as _get_overlap_text), used as a backstop when sentence
+    splitting leaves a part still over the model's token limit."""
+    tokens = _encoder.encode(text)
+    if len(tokens) <= max_tokens:
+        return [text]
+    return [_encoder.decode(tokens[i : i + max_tokens]) for i in range(0, len(tokens), max_tokens)]
 
 
 def _split_at_sentences(text: str, max_tokens: int) -> list[str]:
@@ -39,7 +56,16 @@ def _split_at_sentences(text: str, max_tokens: int) -> list[str]:
 
     if current:
         parts.append("".join(current))
-    return parts
+
+    # Backstop: a single "sentence" (or the whole text, if no sentence
+    # boundary was found at all) can still exceed max_tokens.
+    final_parts: list[str] = []
+    for part in parts:
+        if _count_tokens(part) > max_tokens:
+            final_parts.extend(_split_by_tokens(part, max_tokens))
+        else:
+            final_parts.append(part)
+    return final_parts
 
 
 def _get_overlap_text(text: str, num_tokens: int) -> str:
@@ -90,13 +116,16 @@ async def chunk_document(document_id: UUID, blocks: list[ContentBlock]) -> list[
         return []
 
     groups = _group_blocks_by_heading(blocks)
-    raw_chunks: list[tuple[str, list[ContentBlock]]] = []
+    # group_index travels alongside each raw chunk so the tiny-chunk merge
+    # pass below can tell which heading group it came from, and refuse to
+    # merge two chunks from different groups together.
+    raw_chunks: list[tuple[str, list[ContentBlock], int]] = []
 
-    for group in groups:
+    for group_index, group in enumerate(groups):
         total_tokens = _count_tokens(_blocks_to_text(group))
 
         if total_tokens <= TARGET_MAX:
-            raw_chunks.append((_blocks_to_text(group), group))
+            raw_chunks.append((_blocks_to_text(group), group, group_index))
             continue
 
         current_blocks: list[ContentBlock] = []
@@ -107,17 +136,17 @@ async def chunk_document(document_id: UUID, blocks: list[ContentBlock]) -> list[
 
             if block_tokens > MAX_CHUNK_TOKENS:
                 if current_blocks:
-                    raw_chunks.append((_blocks_to_text(current_blocks), current_blocks))
+                    raw_chunks.append((_blocks_to_text(current_blocks), current_blocks, group_index))
                     current_blocks = []
                     current_tokens = 0
 
                 parts = _split_at_sentences(block.content, TARGET_MAX)
                 for part in parts:
-                    raw_chunks.append((part, [block]))
+                    raw_chunks.append((part, [block], group_index))
                 continue
 
             if current_tokens + block_tokens > TARGET_MAX and current_blocks:
-                raw_chunks.append((_blocks_to_text(current_blocks), current_blocks))
+                raw_chunks.append((_blocks_to_text(current_blocks), current_blocks, group_index))
                 current_blocks = []
                 current_tokens = 0
 
@@ -125,12 +154,13 @@ async def chunk_document(document_id: UUID, blocks: list[ContentBlock]) -> list[
             current_tokens += block_tokens
 
         if current_blocks:
-            raw_chunks.append((_blocks_to_text(current_blocks), current_blocks))
+            raw_chunks.append((_blocks_to_text(current_blocks), current_blocks, group_index))
 
     chunks: list[Chunk] = []
+    chunk_group_ids: list[int] = []
     prev_text: str | None = None
 
-    for idx, (text, source_blocks) in enumerate(raw_chunks):
+    for idx, (text, source_blocks, group_index) in enumerate(raw_chunks):
         if prev_text and OVERLAP_TOKENS > 0:
             overlap = _get_overlap_text(prev_text, OVERLAP_TOKENS)
             text = overlap + "\n\n" + text
@@ -150,12 +180,17 @@ async def chunk_document(document_id: UUID, blocks: list[ContentBlock]) -> list[
                 chunk_index=idx,
             )
         )
+        chunk_group_ids.append(group_index)
         prev_text = text
 
-    # Merge tiny trailing chunks
+    # Merge tiny trailing chunks — but never across a heading-group boundary,
+    # or a short section (e.g. "## Summary") would get folded into the
+    # unrelated section before it, corrupting both its content and its
+    # parent_heading/page metadata.
     merged: list[Chunk] = []
-    for chunk in chunks:
-        if merged and chunk.token_count < MIN_CHUNK_TOKENS:
+    merged_group_ids: list[int] = []
+    for chunk, group_index in zip(chunks, chunk_group_ids, strict=True):
+        if merged and chunk.token_count < MIN_CHUNK_TOKENS and merged_group_ids[-1] == group_index:
             prev = merged[-1]
             combined = prev.content + "\n\n" + chunk.content
             merged[-1] = prev.model_copy(
@@ -168,6 +203,7 @@ async def chunk_document(document_id: UUID, blocks: list[ContentBlock]) -> list[
             )
         else:
             merged.append(chunk)
+            merged_group_ids.append(group_index)
 
     # Re-index after merge
     for i, chunk in enumerate(merged):

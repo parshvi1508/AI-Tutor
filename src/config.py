@@ -22,6 +22,7 @@ class Settings(BaseSettings):
 
     MAX_UPLOAD_SIZE_MB: int = 100
     MAX_PDF_PAGES: int = 500
+    LOW_CONFIDENCE_OCR_THRESHOLD: float = 0.6
     OCR_TIMEOUT_SECONDS: int = 300
     DOCUMENT_PROCESSING_TIMEOUT_SECONDS: int = 3600
 

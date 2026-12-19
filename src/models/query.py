@@ -1,3 +1,4 @@
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -8,6 +9,7 @@ class QueryRequest(BaseModel):
     query: str = Field(min_length=1, max_length=2000)
     top_k: int = Field(default=10, ge=1, le=50)
     session_id: str | None = Field(default=None, max_length=64)
+    learning_level: Literal["beginner", "intermediate", "advanced"] | None = None
 
 
 class Citation(BaseModel):

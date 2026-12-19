@@ -37,6 +37,19 @@ async def get_session_history(
         return []
 
 
+async def invalidate_document_sessions(redis_client: aioredis.Redis, document_id: UUID) -> None:
+    """Clears conversation history for every user/session on a document, so
+    deleting it also removes that history rather than leaving it to expire
+    on its own after SESSION_TTL."""
+    try:
+        pattern = f"{SESSION_PREFIX}*:{document_id}:*"
+        keys = [key async for key in redis_client.scan_iter(match=pattern)]
+        if keys:
+            await redis_client.delete(*keys)
+    except Exception:
+        logger.warning("Session invalidation failed for document %s", document_id, exc_info=True)
+
+
 async def store_exchange(
     redis_client: aioredis.Redis,
     user_id: UUID,

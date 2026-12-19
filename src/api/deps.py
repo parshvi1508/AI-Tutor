@@ -2,8 +2,10 @@ import asyncio
 import hashlib
 import logging
 import multiprocessing
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import TypeVar
 from uuid import UUID
 
 import asyncpg
@@ -18,6 +20,8 @@ from src.voice.tts import TextToSpeech
 thread_pool = ThreadPoolExecutor(max_workers=2)
 
 logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 
 class _TerminableProcessPool:
@@ -50,11 +54,12 @@ class _TerminableProcessPool:
         self._pool.join()
         self._pool = multiprocessing.get_context("spawn").Pool(processes=1)
 
-    async def run(self, fn, args: tuple, timeout: float):
+    async def run(self, fn: Callable[..., _T], args: tuple, timeout: float) -> _T:
         loop = asyncio.get_running_loop()
         async_result = self._pool.apply_async(fn, args)
         try:
-            return await loop.run_in_executor(self._wait_executor, async_result.get, timeout)
+            result: _T = await loop.run_in_executor(self._wait_executor, async_result.get, timeout)
+            return result
         except multiprocessing.TimeoutError as exc:
             logger.error("OCR worker exceeded %ss; killing and restarting its subprocess", timeout)
             self._recycle()

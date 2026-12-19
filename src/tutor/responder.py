@@ -33,8 +33,9 @@ async def generate_response(
     chunks: list[RetrievalResult],
     llm_client: AsyncOpenAI,
     history: list[dict[str, str]] | None = None,
+    learning_level: str | None = None,
 ) -> QueryResponse:
-    messages, prompt_tokens = build_prompt(query, chunks, history=history)
+    messages, prompt_tokens = build_prompt(query, chunks, history=history, learning_level=learning_level)
 
     from src.observability.tracing import get_tracer
 
@@ -71,6 +72,20 @@ async def generate_response(
     if not response_text.strip():
         response_text = "Unable to generate a response. Please try rephrasing your question."
 
+    usage = completion.usage
+    tokens_used = TokenUsage(
+        prompt=usage.prompt_tokens if usage else prompt_tokens,
+        completion=usage.completion_tokens if usage else 0,
+    )
+
+    return finalize_response(response_text, chunks, tokens_used)
+
+
+def finalize_response(response_text: str, chunks: list[RetrievalResult], tokens_used: TokenUsage) -> QueryResponse:
+    """Grounding/citation validation and structured-section parsing shared by
+    the streaming and non-streaming response paths, so a streamed answer gets
+    the same hallucinated-citation stripping and grounding_status computation
+    as a non-streamed one instead of raw, unvalidated text."""
     if check_prompt_injection(response_text):
         response_text = GENERIC_REJECTION
 
@@ -93,19 +108,20 @@ async def generate_response(
         ]
     )
 
-    usage = completion.usage
-    tokens_used = TokenUsage(
-        prompt=usage.prompt_tokens if usage else prompt_tokens,
-        completion=usage.completion_tokens if usage else 0,
-    )
-
     retrieval_scores = [RetrievalScore(chunk_id=c.chunk_id, rrf_score=c.rrf_score) for c in chunks]
 
     parsed = _parse_structured_response(response_text)
 
-    grounding_status = "insufficient" if insufficient else "supported"
-    if grounding.has_ungrounded_citations:
+    if insufficient:
+        grounding_status = "insufficient"
+    elif grounding.has_ungrounded_citations or not citations:
+        # Ungrounded citations were just stripped above, or the model cited
+        # nothing at all despite retrieved evidence being available — neither
+        # case is verifiably "supported" (audit: mark unsupported or uncited
+        # answers as partial, not supported).
         grounding_status = "partial"
+    else:
+        grounding_status = "supported"
 
     return QueryResponse(
         answer=parsed["answer"],

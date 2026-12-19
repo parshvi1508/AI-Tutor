@@ -88,7 +88,7 @@ def _extract_surya_page(page: fitz.Page, page_num: int) -> RawPage:
     pix = page.get_pixmap(dpi=300)
     from PIL import Image
 
-    img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+    img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
 
     from src.ocr.preprocess import preprocess_for_ocr
 

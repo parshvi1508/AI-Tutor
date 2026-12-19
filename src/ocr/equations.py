@@ -68,7 +68,7 @@ def extract_latex_for_bbox_sync(file_path: Path, page_num: int, bbox: BoundingBo
                 bbox.y + bbox.h + padding,
             )
             pix = page.get_pixmap(dpi=300, clip=clip)
-            img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+            img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
         finally:
             doc.close()
 

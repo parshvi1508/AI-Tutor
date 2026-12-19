@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { type ChatMessage, MessageBubble } from '../components/MessageBubble'
 import { VoiceButton } from '../components/VoiceButton'
-import { BASE } from '../lib/api'
+import { api, BASE } from '../lib/api'
 import type { Citation } from '../lib/types'
 
 function sessionKeyFor(docId: string) {
@@ -28,11 +28,33 @@ export function ChatPage() {
   const [sending, setSending] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const sessionId = useRef<string>('')
+  const abortRef = useRef<AbortController | null>(null)
+  const pdfUrlRef = useRef<Promise<string> | null>(null)
 
   useEffect(() => {
     if (documentId) sessionId.current = getOrCreateSessionId(documentId)
     setMessages([])
+    pdfUrlRef.current = null
+    return () => {
+      // Switching documents mid-stream must not let the old textbook's
+      // response keep arriving (and its "done" clearing `sending`) after
+      // the new chat has already started.
+      abortRef.current?.abort()
+    }
   }, [documentId])
+
+  async function handleCitationClick(pageNumbers: number[]) {
+    if (!documentId) return
+    // Fetched once per document, then reused for every citation clicked.
+    if (!pdfUrlRef.current) pdfUrlRef.current = api.documentFileUrl(documentId)
+    try {
+      const url = await pdfUrlRef.current
+      const page = pageNumbers[0] ?? 1
+      window.open(`${url}#page=${page}`, '_blank')
+    } catch {
+      pdfUrlRef.current = null
+    }
+  }
 
   useEffect(() => {
     scrollRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -40,6 +62,9 @@ export function ChatPage() {
 
   async function sendQuery(query: string) {
     if (!documentId || !query.trim() || sending) return
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
     setSending(true)
     setInput('')
 
@@ -70,7 +95,9 @@ export function ChatPage() {
           document_id: documentId,
           query,
           session_id: sessionId.current,
+          learning_level: localStorage.getItem('learning_level') || undefined,
         }),
+        signal: controller.signal,
       })
 
       if (!res.ok || !res.body) throw new Error('Stream request failed')
@@ -118,13 +145,33 @@ export function ChatPage() {
               prev.map(m => (m.id === assistantId ? { ...m, text: answerText, streaming: false } : m)),
             )
           } else if (eventType === 'done') {
+            // The streamed text is the raw, pre-validation answer; `done`
+            // carries the same grounding-checked/citation-stripped answer
+            // and structured fields the non-streaming endpoint returns, so
+            // swap to those instead of leaving the two paths inconsistent.
             setMessages(prev =>
-              prev.map(m => (m.id === assistantId ? { ...m, streaming: false } : m)),
+              prev.map(m =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      text: typeof payload.answer === 'string' ? payload.answer : m.text,
+                      explanation: (payload.explanation as string[] | undefined) ?? m.explanation,
+                      example: (payload.example as string | null | undefined) ?? m.example,
+                      followUp: (payload.follow_up_question as string | null | undefined) ?? m.followUp,
+                      groundingStatus: (payload.grounding_status as string | undefined) ?? m.groundingStatus,
+                      streaming: false,
+                    }
+                  : m,
+              ),
             )
           }
         }
       }
-    } catch {
+    } catch (err) {
+      // An aborted fetch (doc switch, or a newer query superseding this
+      // one) is an intentional cancel, not a failure -- don't show an error
+      // for it, and don't let it touch state a newer request now owns.
+      if (err instanceof DOMException && err.name === 'AbortError') return
       setMessages(prev =>
         prev.map(m =>
           m.id === assistantId
@@ -133,7 +180,7 @@ export function ChatPage() {
         ),
       )
     } finally {
-      setSending(false)
+      if (abortRef.current === controller) setSending(false)
     }
   }
 
@@ -154,7 +201,7 @@ export function ChatPage() {
           </div>
         )}
         {messages.map(m => (
-          <MessageBubble key={m.id} message={m} onFollowUpClick={sendQuery} />
+          <MessageBubble key={m.id} message={m} onFollowUpClick={sendQuery} onCitationClick={handleCitationClick} />
         ))}
         <div ref={scrollRef} />
       </div>

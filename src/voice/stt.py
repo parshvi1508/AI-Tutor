@@ -54,12 +54,18 @@ class SpeechToText:
             raise ValueError(f"Audio file exceeds 25MB limit ({file_size / 1024 / 1024:.1f}MB)")
 
     def _transcribe_sync(self, audio_path: Path) -> tuple:
-        result: tuple = self._model.transcribe(
+        segments_raw, info = self._model.transcribe(
             str(audio_path),
             beam_size=5,
             vad_filter=True,
         )
-        return result
+        # faster-whisper returns segments as a lazy generator: each next()
+        # call does that chunk's actual beam-search decode. list() here,
+        # still inside the thread-pool call, is what actually moves that
+        # decode work off the event loop -- iterating the generator back in
+        # the async method (as this used to do) would block the loop on
+        # every segment despite the model call itself being offloaded.
+        return list(segments_raw), info
 
     async def transcribe(self, audio_path: Path) -> STTResult:
         self._validate_audio(audio_path)
@@ -75,6 +81,14 @@ class SpeechToText:
             self._transcribe_sync,
             audio_path,
         )
+
+        # The 25MB size cap doesn't bound duration: a low-bitrate mono WAV
+        # can pack well over MAX_DURATION_SECONDS into that size. Can't know
+        # true duration before decoding without a new dependency, so this
+        # checks the decoded duration faster-whisper already reports.
+        duration = info.duration or 0.0
+        if duration > MAX_DURATION_SECONDS:
+            raise ValueError(f"Audio duration ({duration:.0f}s) exceeds the {MAX_DURATION_SECONDS}s limit")
 
         segments: list[Segment] = []
         text_parts: list[str] = []

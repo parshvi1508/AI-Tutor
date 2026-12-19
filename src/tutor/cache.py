@@ -13,7 +13,23 @@ CACHE_PREFIX = "query_cache:"
 def _cache_key(document_id: str, query: str) -> str:
     normalized = query.strip().lower()
     h = hashlib.sha256(f"{document_id}:{normalized}".encode()).hexdigest()[:16]
-    return f"{CACHE_PREFIX}{h}"
+    # document_id stays a plain prefix (not folded into the hash) so cached
+    # answers for one document can be found and cleared -- by a delete or a
+    # reindex -- without knowing every query string that was ever cached.
+    return f"{CACHE_PREFIX}{document_id}:{h}"
+
+
+async def invalidate_document_cache(redis_client: aioredis.Redis, document_id: str) -> None:
+    """Clears every cached answer for a document: call this whenever its
+    content changes underneath those answers (deleted, or reindexed/re-OCR'd
+    via a retried upload), so a stale cache entry can't outlive the chunks it
+    was generated from."""
+    try:
+        keys = [key async for key in redis_client.scan_iter(match=f"{CACHE_PREFIX}{document_id}:*")]
+        if keys:
+            await redis_client.delete(*keys)
+    except Exception:
+        logger.warning("Cache invalidation failed for document %s", document_id, exc_info=True)
 
 
 async def get_cached_response(
