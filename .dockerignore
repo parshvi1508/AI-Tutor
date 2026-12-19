@@ -1,0 +1,16 @@
+.git
+.venv
+.env
+.env.*
+.claude
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+data
+uploads
+frontend-react
+frontend
+specs
+tests

@@ -1,73 +1,57 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useState,
-  type ReactNode,
-} from 'react'
-import { api } from './api'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { clearConversations } from '../features/chat/conversations'
+import { api, ApiError, AUTH_EXPIRED_EVENT, readTokens, writeTokens } from './api'
+import { AuthContext, type AuthState } from './auth-context'
 import type { AuthTokens, User } from './types'
-
-interface AuthState {
-  user: User | null
-  tokens: AuthTokens | null
-  loading: boolean
-  login: (email: string, password: string) => Promise<void>
-  register: (email: string, password: string) => Promise<void>
-  logout: () => void
-}
-
-const AuthContext = createContext<AuthState | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
-  const [tokens, setTokens] = useState<AuthTokens | null>(() => {
-    const raw = localStorage.getItem('auth')
-    return raw ? JSON.parse(raw) : null
-  })
-  const [loading, setLoading] = useState(!!tokens)
+  const [status, setStatus] = useState<AuthState['status']>(() => (readTokens() ? 'checking' : 'ready'))
+
+  const signOut = useCallback(() => {
+    writeTokens(null)
+    setUser(null)
+    setStatus('ready')
+  }, [])
+
+  const loadUser = useCallback(async () => {
+    try {
+      setUser(await api.me())
+      setStatus('ready')
+    } catch (err) {
+      // Only a rejected token ends the session. A sleeping or unreachable
+      // server must not sign the student out.
+      if (err instanceof ApiError && (err.status === 401 || err.status === 404)) signOut()
+      else setStatus('offline')
+    }
+  }, [signOut])
 
   useEffect(() => {
-    if (!tokens) return
-    api.me()
-      .then((u) => setUser(u as User))
-      .catch(() => {
-        localStorage.removeItem('auth')
-        setTokens(null)
-      })
-      .finally(() => setLoading(false))
-  }, [tokens])
+    if (readTokens()) void loadUser()
+    window.addEventListener(AUTH_EXPIRED_EVENT, signOut)
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, signOut)
+  }, [loadUser, signOut])
 
-  const login = useCallback(async (email: string, password: string) => {
-    const res = (await api.login(email, password)) as AuthTokens
-    localStorage.setItem('auth', JSON.stringify(res))
-    setTokens(res)
-    setLoading(true)
-  }, [])
+  const value = useMemo<AuthState>(() => {
+    const signIn = async (request: Promise<AuthTokens>) => {
+      writeTokens(await request)
+      await loadUser()
+    }
+    return {
+      user,
+      status,
+      login: (email, password) => signIn(api.login(email, password)),
+      register: (email, password) => signIn(api.register(email, password)),
+      logout: () => {
+        clearConversations()
+        signOut()
+      },
+      retry: () => {
+        setStatus('checking')
+        void loadUser()
+      },
+    }
+  }, [user, status, loadUser, signOut])
 
-  const register = useCallback(async (email: string, password: string) => {
-    const res = (await api.register(email, password)) as AuthTokens
-    localStorage.setItem('auth', JSON.stringify(res))
-    setTokens(res)
-    setLoading(true)
-  }, [])
-
-  const logout = useCallback(() => {
-    localStorage.removeItem('auth')
-    setTokens(null)
-    setUser(null)
-  }, [])
-
-  return (
-    <AuthContext.Provider value={{ user, tokens, loading, login, register, logout }}>
-      {children}
-    </AuthContext.Provider>
-  )
-}
-
-export function useAuth() {
-  const ctx = useContext(AuthContext)
-  if (!ctx) throw new Error('useAuth must be used within AuthProvider')
-  return ctx
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

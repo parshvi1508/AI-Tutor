@@ -52,7 +52,7 @@ logs/
 
 # Uploaded PDFs and preserved originals
 uploads/
-data/pdfs/
+data/
 *.pdf
 !tests/fixtures/*.pdf
 

@@ -42,28 +42,31 @@ class _TerminableProcessPool:
     """
 
     def __init__(self) -> None:
-        self._pool = multiprocessing.get_context("spawn").Pool(processes=1)
+        # Held for a whole run, so a second upload waits for the first one's
+        # subprocess to exit instead of doubling peak memory.
+        self._lock = asyncio.Lock()
         # Dedicated, not the shared thread_pool: this thread just blocks on
         # async_result.get(timeout) for however long OCR takes (up to
         # DOCUMENT_PROCESSING_TIMEOUT_SECONDS), and must not starve
         # thread_pool's other, normally-brief, work.
         self._wait_executor = ThreadPoolExecutor(max_workers=1)
 
-    def _recycle(self) -> None:
-        self._pool.terminate()
-        self._pool.join()
-        self._pool = multiprocessing.get_context("spawn").Pool(processes=1)
+    @staticmethod
+    def _run_once(fn: Callable[..., _T], args: tuple, timeout: float) -> _T:
+        # One subprocess per document: its memory goes back to the OS before
+        # embedding and answering need it. Leaving the block terminates it.
+        with multiprocessing.get_context("spawn").Pool(processes=1) as pool:
+            result: _T = pool.apply_async(fn, args).get(timeout)
+            return result
 
     async def run(self, fn: Callable[..., _T], args: tuple, timeout: float) -> _T:
         loop = asyncio.get_running_loop()
-        async_result = self._pool.apply_async(fn, args)
-        try:
-            result: _T = await loop.run_in_executor(self._wait_executor, async_result.get, timeout)
-            return result
-        except multiprocessing.TimeoutError as exc:
-            logger.error("OCR worker exceeded %ss; killing and restarting its subprocess", timeout)
-            self._recycle()
-            raise TimeoutError(f"OCR extraction exceeded {timeout}s") from exc
+        async with self._lock:
+            try:
+                return await loop.run_in_executor(self._wait_executor, self._run_once, fn, args, timeout)
+            except multiprocessing.TimeoutError as exc:
+                logger.error("OCR worker exceeded %ss; killed its subprocess", timeout)
+                raise TimeoutError(f"OCR extraction exceeded {timeout}s") from exc
 
 
 process_pool = _TerminableProcessPool()
@@ -240,8 +243,13 @@ async def process_document(document_id: UUID, file_path: Path, pool: asyncpg.Poo
             raw_pages = await extract_pdf(file_path, document_id)
             pages = await structure_pages(raw_pages, document_id)
 
-            loop = asyncio.get_running_loop()
-            pages = await loop.run_in_executor(thread_pool, enrich_tables_and_equations, pages, file_path)
+            # In a subprocess like extraction: camelot and OpenCV would
+            # otherwise stay resident in the API for the life of the process.
+            pages = await process_pool.run(
+                enrich_tables_and_equations,
+                (pages, file_path),
+                timeout=settings.DOCUMENT_PROCESSING_TIMEOUT_SECONDS,
+            )
 
         await pool.execute(
             "UPDATE documents SET total_pages = $1 WHERE document_id = $2",
@@ -326,6 +334,10 @@ def _preserve_pdf(file_path: Path, document_id: UUID) -> None:
     storage_dir = Path(settings.PDF_STORAGE_DIR)
     storage_dir.mkdir(parents=True, exist_ok=True)
     dest = storage_dir / f"{document_id}.pdf"
+    # Uploads are already written here before processing starts. Without this
+    # check the "duplicate" removed below would be the only copy.
+    if file_path.resolve() == dest.resolve():
+        return
     try:
         if file_path.exists() and not dest.exists():
             import shutil

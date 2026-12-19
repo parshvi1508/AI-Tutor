@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
+import pytest
+
 from src.tutor.grounding import (
     check_grounding,
     check_prompt_injection,
@@ -113,3 +115,25 @@ class TestStripCitations:
         text = "Only valid [Page 5]."
         cleaned = strip_ungrounded_citations(text, {99})
         assert "[Page 5]" in cleaned
+
+
+class TestPageReferenceNormalization:
+    @pytest.mark.parametrize(
+        ("written", "expected"),
+        [
+            ("See [Page 3].", "See [Page 3]."),
+            ("See 【Pages 1】【Pages 2】.", "See [Page 1][Page 2]."),
+            ("See [Pages 1, 4].", "See [Page 1] [Page 4]."),
+            ("See [pp. 2-4].", "See [Page 2] [Page 3] [Page 4]."),
+            ("An array [1, 2] stays.", "An array [1, 2] stays."),
+        ],
+    )
+    def test_rewrites_to_canonical_form(self, written, expected):
+        from src.tutor.grounding import normalize_page_references
+
+        assert normalize_page_references(written) == expected
+
+    def test_stripping_citations_keeps_paragraph_breaks(self):
+        from src.tutor.grounding import strip_ungrounded_citations
+
+        assert strip_ungrounded_citations("One [Page 9] two.\n\nThree.", {9}) == "One two.\n\nThree."

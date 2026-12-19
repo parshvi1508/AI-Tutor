@@ -1,260 +1,157 @@
-import { Send } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { useParams } from 'react-router-dom'
-import { type ChatMessage, MessageBubble } from '../components/MessageBubble'
-import { VoiceButton } from '../components/VoiceButton'
-import { api, BASE } from '../lib/api'
-import type { Citation } from '../lib/types'
+import { ArrowLeft, BookOpen, FileWarning, ListTree, MessageSquarePlus } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { ButtonLink, IconButton } from '../components/ui/Button'
+import { EmptyState, Notice, PageSpinner } from '../components/ui/Feedback'
+import { Composer } from '../features/chat/Composer'
+import { MessageBubble } from '../features/chat/MessageBubble'
+import { OutlinePanel, type Outline } from '../features/chat/OutlinePanel'
+import { SourcePanel } from '../features/chat/SourcePanel'
+import { useChat } from '../features/chat/useChat'
+import { Welcome } from '../features/chat/Welcome'
+import { displayTitle, useLibrary } from '../features/library/library-context'
+import { api } from '../lib/api'
+import type { Textbook } from '../lib/types'
 
-function sessionKeyFor(docId: string) {
-  return `chat_session_${docId}`
+function useOutline(documentId: string): Outline {
+  const [outline, setOutline] = useState<Outline>({ status: 'loading', headings: [] })
+  useEffect(() => {
+    let cancelled = false
+    api.documentOutline(documentId).then(
+      (headings) => !cancelled && setOutline({ status: 'ready', headings }),
+      () => !cancelled && setOutline({ status: 'unavailable', headings: [] }),
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [documentId])
+  return outline
 }
 
-function getOrCreateSessionId(docId: string): string {
-  const key = sessionKeyFor(docId)
-  let id = localStorage.getItem(key)
-  if (!id) {
-    id = crypto.randomUUID()
-    localStorage.setItem(key, id)
-  }
-  return id
+/** A column on wide screens, a drawer over the conversation on narrow ones. */
+function SidePanel({ open, onClose, side, children }: { open: boolean; onClose: () => void; side: 'left' | 'right'; children: ReactNode }) {
+  const column =
+    side === 'left' ? 'lg:static lg:block lg:w-64 lg:border-r' : 'xl:static xl:block xl:w-[min(30vw,27rem)] xl:border-l'
+  const wide = side === 'left' ? 'lg:hidden' : 'xl:hidden'
+  return (
+    <>
+      {open && <button type="button" aria-label="Close panel" onClick={onClose} className={`fixed inset-0 z-30 bg-ink/40 ${wide}`} />}
+      <aside
+        onKeyDown={(e) => e.key === 'Escape' && onClose()}
+        className={`z-40 shrink-0 border-line bg-ivory max-xl:shadow-lift lg:shadow-none ${column} ${
+          open ? `fixed inset-y-0 w-[min(27rem,92vw)] ${side === 'left' ? 'left-0' : 'right-0 max-xl:animate-drawer'}` : 'hidden'
+        }`}
+      >
+        {children}
+      </aside>
+    </>
+  )
+}
+
+function Workspace({ textbook }: { textbook: Textbook }) {
+  const id = textbook.document_id
+  const [params] = useSearchParams()
+  const { messages, busy, ask, stop, retry, clear } = useChat(id)
+  const outline = useOutline(id)
+  const [page, setPage] = useState<number | null>(null)
+  const [panel, setPanel] = useState<'outline' | 'source' | null>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const following = useRef(true)
+
+  const openPage = useCallback((next: number) => {
+    setPage(next)
+    setPanel('source')
+  }, [])
+  const closePanel = useCallback(() => setPanel(null), [])
+
+  const submit = useCallback(
+    (question: string) => {
+      following.current = true
+      void ask(question)
+    },
+    [ask],
+  )
+  const actions = useMemo(() => ({ onPage: openPage, onAsk: submit, onRetry: retry }), [openPage, submit, retry])
+  const citations = useMemo(() => messages.flatMap((m) => m.citations ?? []).reverse(), [messages])
+
+  // Follow the answer as it streams, unless the student scrolled up to read.
+  useEffect(() => {
+    const box = scroller.current
+    if (box && following.current) box.scrollTop = box.scrollHeight
+  }, [messages])
+
+  return (
+    <div className="flex h-full">
+      <SidePanel side="left" open={panel === 'outline'} onClose={closePanel}>
+        <OutlinePanel outline={outline} activePage={page} onPage={openPage} />
+      </SidePanel>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex min-h-16 items-center gap-1 border-b border-line px-2 sm:px-4">
+          <Link to="/" aria-label="Back to your library" className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-muted hover:bg-ink/6 lg:hidden">
+            <ArrowLeft aria-hidden className="size-5" />
+          </Link>
+          <h1 title={textbook.filename} className="min-w-0 flex-1 truncate px-1 font-semibold">
+            {displayTitle(textbook.filename)}
+          </h1>
+          {messages.length > 0 && (
+            <IconButton label="New conversation" onClick={clear} disabled={busy}>
+              <MessageSquarePlus aria-hidden className="size-5" />
+            </IconButton>
+          )}
+          <IconButton label="Show chapters" onClick={() => setPanel('outline')} className="lg:hidden">
+            <ListTree aria-hidden className="size-5" />
+          </IconButton>
+          <IconButton label="Show source" onClick={() => setPanel('source')} className="xl:hidden">
+            <BookOpen aria-hidden className="size-5" />
+          </IconButton>
+        </header>
+
+        <div
+          ref={scroller}
+          onScroll={(e) => {
+            const box = e.currentTarget
+            following.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80
+          }}
+          className="min-h-0 flex-1 overflow-y-auto"
+        >
+          <div className="mx-auto max-w-3xl space-y-6 px-4 py-6">
+            {messages.length === 0 && <Welcome headings={outline.headings} onAsk={submit} />}
+            {messages.map((m, i) => (
+              <MessageBubble key={m.id} message={m} isLast={i === messages.length - 1} actions={actions} />
+            ))}
+          </div>
+        </div>
+        <Composer busy={busy} startWithVoice={params.has('voice')} onAsk={submit} onStop={stop} />
+      </div>
+
+      <SidePanel side="right" open={panel === 'source'} onClose={closePanel}>
+        <SourcePanel documentId={id} page={page} citations={citations} onClose={closePanel} />
+      </SidePanel>
+    </div>
+  )
 }
 
 export function ChatPage() {
-  const { documentId } = useParams<{ documentId: string }>()
-  const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [input, setInput] = useState('')
-  const [pendingTranscript, setPendingTranscript] = useState<string | null>(null)
-  const [sending, setSending] = useState(false)
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const sessionId = useRef<string>('')
-  const abortRef = useRef<AbortController | null>(null)
-  const pdfUrlRef = useRef<Promise<string> | null>(null)
+  const { documentId = '' } = useParams()
+  const { textbooks, status, refresh } = useLibrary()
+  const textbook = textbooks.find((t) => t.document_id === documentId)
 
-  useEffect(() => {
-    if (documentId) sessionId.current = getOrCreateSessionId(documentId)
-    setMessages([])
-    pdfUrlRef.current = null
-    return () => {
-      // Switching documents mid-stream must not let the old textbook's
-      // response keep arriving (and its "done" clearing `sending`) after
-      // the new chat has already started.
-      abortRef.current?.abort()
-    }
-  }, [documentId])
-
-  async function handleCitationClick(pageNumbers: number[]) {
-    if (!documentId) return
-    // Fetched once per document, then reused for every citation clicked.
-    if (!pdfUrlRef.current) pdfUrlRef.current = api.documentFileUrl(documentId)
-    try {
-      const url = await pdfUrlRef.current
-      const page = pageNumbers[0] ?? 1
-      window.open(`${url}#page=${page}`, '_blank')
-    } catch {
-      pdfUrlRef.current = null
-    }
-  }
-
-  useEffect(() => {
-    scrollRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
-
-  async function sendQuery(query: string) {
-    if (!documentId || !query.trim() || sending) return
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-    setSending(true)
-    setInput('')
-
-    const userMsg: ChatMessage = { id: crypto.randomUUID(), role: 'user', text: query }
-    const assistantId = crypto.randomUUID()
-    const assistantMsg: ChatMessage = {
-      id: assistantId,
-      role: 'assistant',
-      text: '',
-      streaming: true,
-    }
-    setMessages(prev => [...prev, userMsg, assistantMsg])
-
-    try {
-      const token = (() => {
-        const raw = localStorage.getItem('auth')
-        if (!raw) return null
-        try { return JSON.parse(raw).access_token } catch { return null }
-      })()
-
-      const res = await fetch(`${BASE}/v1/query/stream`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          document_id: documentId,
-          query,
-          session_id: sessionId.current,
-          learning_level: localStorage.getItem('learning_level') || undefined,
-        }),
-        signal: controller.signal,
-      })
-
-      if (!res.ok || !res.body) throw new Error('Stream request failed')
-
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-      let answerText = ''
-      const citations: Citation[] = []
-
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-
-        const blocks = buffer.split('\n\n')
-        buffer = blocks.pop() || ''
-
-        for (const block of blocks) {
-          const eventMatch = block.match(/^event:\s*(.+)$/m)
-          const dataMatch = block.match(/^data:\s*(.+)$/m)
-          if (!eventMatch || !dataMatch) continue
-
-          const eventType = eventMatch[1].trim()
-          let payload: Record<string, unknown>
-          try {
-            payload = JSON.parse(dataMatch[1])
-          } catch {
-            continue
-          }
-
-          if (eventType === 'llm_chunk') {
-            answerText += (payload.text as string) || ''
-            setMessages(prev =>
-              prev.map(m => (m.id === assistantId ? { ...m, text: answerText } : m)),
-            )
-          } else if (eventType === 'citation') {
-            citations.push(payload as unknown as Citation)
-            setMessages(prev =>
-              prev.map(m => (m.id === assistantId ? { ...m, citations: [...citations] } : m)),
-            )
-          } else if (eventType === 'error') {
-            answerText = (payload.message as string) || 'Something went wrong.'
-            setMessages(prev =>
-              prev.map(m => (m.id === assistantId ? { ...m, text: answerText, streaming: false } : m)),
-            )
-          } else if (eventType === 'done') {
-            // The streamed text is the raw, pre-validation answer; `done`
-            // carries the same grounding-checked/citation-stripped answer
-            // and structured fields the non-streaming endpoint returns, so
-            // swap to those instead of leaving the two paths inconsistent.
-            setMessages(prev =>
-              prev.map(m =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      text: typeof payload.answer === 'string' ? payload.answer : m.text,
-                      explanation: (payload.explanation as string[] | undefined) ?? m.explanation,
-                      example: (payload.example as string | null | undefined) ?? m.example,
-                      followUp: (payload.follow_up_question as string | null | undefined) ?? m.followUp,
-                      groundingStatus: (payload.grounding_status as string | undefined) ?? m.groundingStatus,
-                      streaming: false,
-                    }
-                  : m,
-              ),
-            )
-          }
-        }
-      }
-    } catch (err) {
-      // An aborted fetch (doc switch, or a newer query superseding this
-      // one) is an intentional cancel, not a failure -- don't show an error
-      // for it, and don't let it touch state a newer request now owns.
-      if (err instanceof DOMException && err.name === 'AbortError') return
-      setMessages(prev =>
-        prev.map(m =>
-          m.id === assistantId
-            ? { ...m, text: 'Failed to get a response. Please try again.', streaming: false }
-            : m,
-        ),
-      )
-    } finally {
-      if (abortRef.current === controller) setSending(false)
-    }
-  }
-
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault()
-    sendQuery(input)
-  }
-
+  if (textbook?.status === 'completed') return <Workspace key={documentId} textbook={textbook} />
+  if (status === 'loading') return <PageSpinner label="Opening your textbook" />
   return (
-    <div className="mx-auto flex h-full max-w-3xl flex-col font-jakarta">
-      {/* Messages */}
-      <div className="flex-1 space-y-4 overflow-y-auto p-6">
-        {messages.length === 0 && (
-          <div className="flex h-full items-center justify-center text-center text-ink/40">
-            <div>
-              <p className="font-display text-base italic">Ask a question about this textbook to get started.</p>
-            </div>
-          </div>
-        )}
-        {messages.map(m => (
-          <MessageBubble key={m.id} message={m} onFollowUpClick={sendQuery} onCitationClick={handleCitationClick} />
-        ))}
-        <div ref={scrollRef} />
-      </div>
-
-      {/* Transcript correction */}
-      {pendingTranscript !== null && (
-        <div className="mx-6 mb-2 rounded-lg border border-peach/40 bg-peach/10 p-3">
-          <p className="mb-2 font-editorial text-[11px] uppercase tracking-wider text-peach">Review your question before sending:</p>
-          <textarea
-            value={pendingTranscript}
-            onChange={e => setPendingTranscript(e.target.value)}
-            className="w-full rounded-md border border-peach/30 bg-white p-2 text-sm outline-none focus:ring-2 focus:ring-peach/30"
-            rows={2}
-          />
-          <div className="mt-2 flex justify-end gap-2">
-            <button
-              onClick={() => setPendingTranscript(null)}
-              className="rounded-md px-3 py-1 text-xs font-medium text-ink/50 hover:bg-ink/5"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={() => {
-                const q = pendingTranscript
-                setPendingTranscript(null)
-                sendQuery(q)
-              }}
-              className="rounded-md bg-ink px-3 py-1 text-xs font-medium text-ivory hover:bg-ink/90"
-            >
-              Send
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Input bar */}
-      <form onSubmit={handleSubmit} className="flex items-center gap-2 border-t border-ink/10 bg-white p-4">
-        <VoiceButton onTranscript={text => setPendingTranscript(text)} />
-        <input
-          value={input}
-          onChange={e => setInput(e.target.value)}
-          placeholder="Ask a question about this textbook..."
-          disabled={sending}
-          className="flex-1 rounded-full border border-ink/15 px-4 py-2.5 text-sm outline-none focus:border-lavender focus:ring-2 focus:ring-lavender/30 disabled:bg-ivory"
-        />
-        <button
-          type="submit"
-          disabled={sending || !input.trim()}
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-ink text-ivory transition hover:bg-ink/90 disabled:opacity-40"
+    <div className="mx-auto max-w-lg p-6 pt-16">
+      {status === 'error' ? (
+        <Notice onRetry={() => void refresh()}>Your library could not be loaded.</Notice>
+      ) : (
+        <EmptyState
+          icon={FileWarning}
+          title={textbook ? 'This textbook is not ready yet' : 'Textbook not found'}
+          action={<ButtonLink to="/">Go to your library</ButtonLink>}
         >
-          <Send className="h-4 w-4" />
-        </button>
-      </form>
+          {textbook ? 'You can start asking questions as soon as it has been read.' : 'It may have been deleted.'}
+        </EmptyState>
+      )}
     </div>
   )
 }

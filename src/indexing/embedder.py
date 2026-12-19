@@ -1,13 +1,15 @@
+import asyncio
 import logging
 from typing import Any
 
-import numpy as np
-
 from src.config import settings
+from src.indexing.inference_client import post_json
 
 logger = logging.getLogger(__name__)
 
-BATCH_SIZE = 64
+# Sized so one remote request finishes well inside inference_client's timeout
+# on a fractional-CPU instance.
+BATCH_SIZE = 8
 
 
 def _is_e5_model(model_name: str) -> bool:
@@ -22,7 +24,7 @@ class Embedder:
         self._is_e5 = _is_e5_model(self._model_name)
         # When set, embedding inference is delegated to the standalone
         # embedding_service/ (mirrors OCR_SERVICE_URL in src/api/deps.py), so
-        # the ~438MB e5-base-v2 weights aren't loaded into this process.
+        # the e5-base-v2 weights aren't loaded into this process.
         # Empty means load the model locally, as before the split.
         self._service_url = settings.EMBEDDING_SERVICE_URL
         self._service_api_key = settings.EMBEDDING_SERVICE_API_KEY
@@ -34,10 +36,10 @@ class Embedder:
     def _load_model(self):
         if self._model is not None:
             return
-        from sentence_transformers import SentenceTransformer
+        from src.indexing.onnx_backend import OnnxEmbeddingModel
 
         logger.info("Loading embedding model: %s", self._model_name)
-        self._model = SentenceTransformer(self._model_name)
+        self._model = OnnxEmbeddingModel(self._model_name)
 
     def _prefix_passages(self, texts: list[str]) -> list[str]:
         if not self._is_e5:
@@ -50,20 +52,12 @@ class Embedder:
         return f"query: {text}"
 
     def _embed_remote_batch(self, prefixed_texts: list[str]) -> list[list[float]]:
-        import httpx
-
-        headers = {}
-        if self._service_api_key:
-            headers["Authorization"] = f"Bearer {self._service_api_key}"
-
-        with httpx.Client(timeout=60.0) as client:
-            response = client.post(
-                f"{self._service_url.rstrip('/')}/v1/embed",
-                json={"texts": prefixed_texts, "model": self._model_name},
-                headers=headers,
-            )
-            response.raise_for_status()
-            return response.json()["embeddings"]
+        payload = {"texts": prefixed_texts, "model": self._model_name}
+        body = post_json(self._service_url, "/v1/embed", payload, self._service_api_key)
+        embeddings: list[list[float]] = body["embeddings"]
+        if len(embeddings) != len(prefixed_texts):
+            raise ValueError("Embedding service returned the wrong number of vectors")
+        return embeddings
 
     def _encode_batches(self, prefixed_texts: list[str]) -> list[list[float]]:
         all_embeddings: list[list[float]] = []
@@ -73,10 +67,7 @@ class Embedder:
                 all_embeddings.extend(self._embed_remote_batch(batch))
                 continue
             self._load_model()
-            embeddings = self._model.encode(batch, normalize_embeddings=True, show_progress_bar=False)
-            for emb in embeddings:
-                vec = emb.tolist() if isinstance(emb, np.ndarray) else list(emb)
-                all_embeddings.append(vec)
+            all_embeddings.extend(self._model.encode(batch))
         return all_embeddings
 
     def embed_texts_sync(self, texts: list[str]) -> list[list[float]]:
@@ -84,11 +75,11 @@ class Embedder:
         return self._encode_batches(prefixed)
 
     async def embed_texts(self, texts: list[str]) -> list[list[float]]:
-        return self.embed_texts_sync(texts)
+        return await asyncio.to_thread(self.embed_texts_sync, texts)
 
     def embed_query_sync(self, query: str) -> list[float]:
         prefixed = [self._prefix_query(query)]
         return self._encode_batches(prefixed)[0]
 
     async def embed_query(self, query: str) -> list[float]:
-        return self.embed_query_sync(query)
+        return await asyncio.to_thread(self.embed_query_sync, query)

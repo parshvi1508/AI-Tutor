@@ -24,10 +24,5 @@ COPY ocr_service/ ocr_service/
 
 EXPOSE 8001
 
-CMD ["gunicorn", \
-     "-w", "1", \
-     "-k", "uvicorn.workers.UvicornWorker", \
-     "--timeout", "600", \
-     "--graceful-timeout", "30", \
-     "--bind", "0.0.0.0:8001", \
-     "ocr_service.app:app"]
+# Render injects PORT (10000) and routes private traffic to it.
+CMD ["sh", "-c", "exec gunicorn -w 1 -k uvicorn.workers.UvicornWorker --timeout 600 --graceful-timeout 30 --bind 0.0.0.0:${PORT:-8001} ocr_service.app:app"]

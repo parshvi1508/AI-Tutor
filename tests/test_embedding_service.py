@@ -3,18 +3,22 @@ from embedding_service import app as app_module
 from fastapi.testclient import TestClient
 
 
-class _FakeModel:
-    def encode(self, texts, normalize_embeddings, show_progress_bar):
-        import numpy as np
+class _FakeEmbedder:
+    def encode(self, texts):
+        return [[float(len(t)), 0.0, 0.0, 1.0] for t in texts]
 
-        return [np.array([float(len(t)), 0.0, 0.0, 1.0]) for t in texts]
+
+class _FakeCrossEncoder:
+    def predict(self, pairs):
+        return [float(len(passage)) for _, passage in pairs]
 
 
 @pytest.fixture(autouse=True)
-def fake_model(monkeypatch):
-    monkeypatch.setattr(app_module, "_model", _FakeModel())
-    yield
-    monkeypatch.setattr(app_module, "_model", None)
+def fake_models(monkeypatch):
+    """Covers the HTTP contract only; tests/test_embedding.py and
+    tests/test_reranker.py exercise the real models."""
+    monkeypatch.setattr(app_module, "embedding_model", _FakeEmbedder())
+    monkeypatch.setattr(app_module, "cross_encoder", _FakeCrossEncoder())
 
 
 @pytest.fixture
@@ -29,11 +33,9 @@ def test_health(client):
 
 
 def test_embed_returns_vectors(client):
-    response = client.post("/v1/embed", json={"texts": ["hello", "world"]})
+    response = client.post("/v1/embed", json={"texts": ["hello", "worlds"]})
     assert response.status_code == 200
-    body = response.json()
-    assert len(body["embeddings"]) == 2
-    assert len(body["embeddings"][0]) == 4
+    assert [v[0] for v in response.json()["embeddings"]] == [5.0, 6.0]
 
 
 def test_embed_empty_texts(client):
@@ -42,24 +44,34 @@ def test_embed_empty_texts(client):
     assert response.json() == {"embeddings": []}
 
 
-def test_embed_rejects_too_many_texts(client):
-    response = client.post("/v1/embed", json={"texts": ["x"] * 257})
-    assert response.status_code == 400
-
-
-def test_embed_rejects_mismatched_model(client):
-    response = client.post("/v1/embed", json={"texts": ["hi"], "model": "some-other-model"})
-    assert response.status_code == 400
-
-
-def test_embed_requires_auth_when_configured(client, monkeypatch):
-    monkeypatch.setattr(app_module, "EMBEDDING_SERVICE_API_KEY", "secret")
-    response = client.post("/v1/embed", json={"texts": ["hi"]})
-    assert response.status_code == 401
-
-    response = client.post(
-        "/v1/embed",
-        json={"texts": ["hi"]},
-        headers={"Authorization": "Bearer secret"},
-    )
+def test_rerank_returns_one_score_per_passage(client):
+    response = client.post("/v1/rerank", json={"query": "q", "passages": ["a", "bbb"]})
     assert response.status_code == 200
+    assert response.json() == {"scores": [1.0, 3.0]}
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/v1/embed", {"texts": ["x"] * 257}),
+        ("/v1/embed", {"texts": ["hi"], "model": "some-other-model"}),
+        ("/v1/rerank", {"query": "q", "passages": ["x"] * 257}),
+        ("/v1/rerank", {"query": "q", "passages": ["x"], "model": "some-other-model"}),
+    ],
+)
+def test_rejects_oversized_or_mismatched_requests(client, path, body):
+    assert client.post(path, json=body).status_code == 400
+
+
+def test_rejects_overlong_text(client):
+    body = {"texts": ["x" * (app_module.MAX_TEXT_CHARS + 1)]}
+    assert client.post("/v1/embed", json=body).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("path", "body"), [("/v1/embed", {"texts": ["hi"]}), ("/v1/rerank", {"query": "q", "passages": ["x"]})]
+)
+def test_requires_auth_when_configured(client, monkeypatch, path, body):
+    monkeypatch.setattr(app_module, "EMBEDDING_SERVICE_API_KEY", "secret")
+    assert client.post(path, json=body).status_code == 401
+    assert client.post(path, json=body, headers={"Authorization": "Bearer secret"}).status_code == 200

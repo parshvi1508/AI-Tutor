@@ -65,6 +65,9 @@ setup_tracing(app)
 
 v1 = APIRouter(prefix="/v1")
 
+MAX_OUTLINE_HEADINGS = 500
+MAX_OUTLINE_TITLE_CHARS = 160
+
 # Identifies this process as a job-queue worker/claimant. Unique per process
 # (not just per host) so two gunicorn workers on the same box never look like
 # the same claimant to heartbeat_document's worker_id check.
@@ -512,6 +515,45 @@ async def document_status(document_id: UUID, request: Request):
     }
 
 
+@v1.get("/documents/{document_id}/outline")
+async def document_outline(document_id: UUID, request: Request):
+    """Headings detected during structuring, in reading order, for textbook
+    navigation. Empty when the document has no recognisable headings."""
+    pool = await _get_pool_or_503()
+
+    user = require_auth(request)
+    if isinstance(user, JSONResponse):
+        return user
+
+    row = await pool.fetchrow("SELECT filename, owner_id FROM documents WHERE document_id = $1", document_id)
+    if not row:
+        return JSONResponse({"error": "not_found", "message": "Document not found"}, status_code=404)
+    if row["owner_id"] and row["owner_id"] != user.user_id:
+        return JSONResponse({"error": "forbidden", "message": "Not your document"}, status_code=403)
+
+    headings = await pool.fetch(
+        """SELECT block_id, content, page_number FROM content_blocks
+           WHERE document_id = $1 AND block_type = 'heading'
+           ORDER BY page_number, sequence_order LIMIT $2""",
+        document_id,
+        MAX_OUTLINE_HEADINGS,
+    )
+    return {
+        "document_id": str(document_id),
+        "filename": row["filename"],
+        "headings": [
+            # A heading block can carry the text that follows it; its first line
+            # is the title.
+            {
+                "block_id": str(h["block_id"]),
+                "title": h["content"].strip().partition("\n")[0][:MAX_OUTLINE_TITLE_CHARS],
+                "page_number": h["page_number"],
+            }
+            for h in headings
+        ],
+    }
+
+
 @v1.get("/documents/{document_id}/file")
 async def document_file(document_id: UUID, request: Request):
     """Serves the original PDF so a clicked citation can jump straight to its
@@ -760,15 +802,22 @@ async def query_stream(request: Request, body: QueryRequest):
     async def event_generator():
         yield "event: retrieval_start\ndata: {}\n\n"
 
-        chunks = await retrieve_for_query(
-            retrieval_query,
-            body.document_id,
-            pool,
-            embedder,
-            llm_client_for_retrieval,
-            body.top_k,
-            cross_encoder=cross_encoder,
-        )
+        try:
+            chunks = await retrieve_for_query(
+                retrieval_query,
+                body.document_id,
+                pool,
+                embedder,
+                llm_client_for_retrieval,
+                body.top_k,
+                cross_encoder=cross_encoder,
+            )
+        except Exception:
+            # Headers are already sent, so the only way left to report this is
+            # in-band; otherwise the client sees a stream that just stops.
+            logger.exception("Retrieval failed for streaming query")
+            yield 'event: error\ndata: {"message": "Could not search this textbook. Please try again."}\n\n'
+            return
 
         from src.tutor.streamer import stream_response
 
@@ -786,7 +835,12 @@ async def query_stream(request: Request, body: QueryRequest):
         ):
             yield event
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        # Stops intermediary proxies from buffering the whole answer.
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # ── Voice ────────────────────────────────────────────────
@@ -813,7 +867,8 @@ async def transcribe_audio(
         )
 
     stt = get_stt()
-    if not stt.available:
+    # .available loads (and may download) the model, so keep it off the loop.
+    if not await asyncio.get_running_loop().run_in_executor(thread_pool, lambda: stt.available):
         return JSONResponse(
             {"error": "stt_unavailable", "message": "Speech-to-text service unavailable"}, status_code=503
         )

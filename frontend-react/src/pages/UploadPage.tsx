@@ -1,262 +1,206 @@
-import { CheckCircle, FileUp, Loader2, Upload, XCircle } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { api } from '../lib/api'
+import { Check, FileText, FileUp, Loader2, Sparkles, X } from 'lucide-react'
+import { useState, type DragEvent, type ReactNode } from 'react'
+import { Button, ButtonLink, IconButton } from '../components/ui/Button'
+import { Notice } from '../components/ui/Feedback'
+import { VideoBackdrop } from '../components/ui/VideoBackdrop'
+import { checkPdf, useUpload } from '../features/library/useUpload'
+import type { DocumentStatus } from '../lib/types'
 
-type UploadStage = 'idle' | 'uploading' | 'processing' | 'completed' | 'failed'
-
-const STAGES = ['uploading', 'processing', 'completed'] as const
-const RESUME_KEY = 'upload_in_progress'
-
-function saveResumeState(docId: string, filename: string) {
-  localStorage.setItem(RESUME_KEY, JSON.stringify({ docId, filename }))
-}
-function clearResumeState() {
-  localStorage.removeItem(RESUME_KEY)
-}
-function readResumeState(): { docId: string; filename: string } | null {
-  const raw = localStorage.getItem(RESUME_KEY)
-  if (!raw) return null
-  try {
-    return JSON.parse(raw)
-  } catch {
-    return null
+function DropZone({ onFile }: { onFile: (file: File) => void }) {
+  const [over, setOver] = useState(false)
+  function drop(e: DragEvent) {
+    e.preventDefault()
+    setOver(false)
+    if (e.dataTransfer.files[0]) onFile(e.dataTransfer.files[0])
   }
+  return (
+    <label
+      onDragOver={(e) => {
+        e.preventDefault()
+        setOver(true)
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={drop}
+      className={`relative flex cursor-pointer flex-col items-center rounded-3xl border-2 border-dashed px-6 py-12 text-center transition duration-200 has-focus-visible:outline-2 has-focus-visible:outline-offset-4 has-focus-visible:outline-violet ${
+        over ? 'border-violet bg-lavender/25' : 'border-ink/25 bg-paper hover:border-violet'
+      }`}
+    >
+      <span className="flex size-14 items-center justify-center rounded-2xl bg-lavender/40">
+        <FileUp aria-hidden className="size-7" strokeWidth={1.5} />
+      </span>
+      <span className="mt-4 text-lg font-semibold">{over ? 'Drop it here' : 'Choose a PDF textbook'}</span>
+      <span className="mt-1 text-sm text-muted">or drag one onto this box. Up to 100 MB and 500 pages.</span>
+      <input
+        type="file"
+        accept=".pdf,application/pdf"
+        className="sr-only"
+        onChange={(e) => {
+          if (e.target.files?.[0]) onFile(e.target.files[0])
+          e.target.value = ''
+        }}
+      />
+    </label>
+  )
+}
+
+type StepState = 'todo' | 'active' | 'done'
+
+function Step({ state, title, children }: { state: StepState; title: string; children?: ReactNode }) {
+  const look = { todo: 'border-2 border-ink/20', active: 'bg-lavender/50', done: 'bg-lime' }[state]
+  return (
+    <li aria-current={state === 'active' ? 'step' : undefined} className="flex gap-4">
+      <span aria-hidden className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full ${look}`}>
+        {state === 'active' && <Loader2 className="size-4 animate-spin" />}
+        {state === 'done' && <Check className="size-4" strokeWidth={3} />}
+      </span>
+      <div className="min-w-0 flex-1 pb-6">
+        <p className={`font-semibold ${state === 'todo' ? 'text-muted' : ''}`}>{title}</p>
+        {children && <div className="mt-0.5 text-sm text-muted">{children}</div>}
+      </div>
+    </li>
+  )
+}
+
+/** Only stages the API actually reports: the page count appears once reading
+ * finishes, and the status turns `completed` once indexing does. */
+function Progress({
+  uploading,
+  status,
+  reconnecting,
+}: {
+  uploading: number | null
+  status: DocumentStatus | null
+  reconnecting: boolean
+}) {
+  const sent = uploading === null
+  const pages = status?.total_pages
+  const ready = status?.status === 'completed'
+  const percent = Math.round((uploading ?? 1) * 100)
+  return (
+    <ol aria-live="polite">
+      <Step state={sent ? 'done' : 'active'} title={sent ? 'Uploaded' : `Uploading, ${percent}%`}>
+        {!sent && (
+          <progress value={percent} max={100} aria-label="Upload progress" className="mt-2 h-2 w-full accent-violet" />
+        )}
+      </Step>
+      <Step
+        state={!sent ? 'todo' : pages || ready ? 'done' : 'active'}
+        title={pages ? `Read ${pages} ${pages === 1 ? 'page' : 'pages'}` : 'Reading the pages'}
+      >
+        {sent && !pages && !ready && 'Scanned pages take longer than digital text.'}
+      </Step>
+      <Step state={ready ? 'done' : pages ? 'active' : 'todo'} title={ready ? 'Ready for questions' : 'Preparing it for questions'}>
+        {reconnecting && 'Reconnecting. Your textbook is still being processed.'}
+      </Step>
+    </ol>
+  )
 }
 
 export function UploadPage() {
+  const { documentId, uploading, status, error, setError, reconnecting, upload, uploadSample, reset } = useUpload()
   const [file, setFile] = useState<File | null>(null)
-  const [stage, setStage] = useState<UploadStage>('idle')
-  const [docId, setDocId] = useState<string | null>(null)
-  const [resumedFilename, setResumedFilename] = useState<string | null>(null)
-  const [uploadFraction, setUploadFraction] = useState(0)
-  const [error, setError] = useState('')
-  const [dragActive, setDragActive] = useState(false)
-  const [lowConfidencePages, setLowConfidencePages] = useState(0)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const navigate = useNavigate()
+  const working = uploading !== null || documentId !== null
+  const failed = status?.status === 'failed'
+  const unclear = status?.low_confidence_pages ?? 0
 
-  // A page reload mid-processing shouldn't lose track of an upload that's
-  // still running server-side (spec: progress must survive a refresh).
-  useEffect(() => {
-    const resumed = readResumeState()
-    if (resumed) {
-      setDocId(resumed.docId)
-      setResumedFilename(resumed.filename)
-      setStage('processing')
-    }
-  }, [])
-
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    setDragActive(false)
-    const f = e.dataTransfer.files[0]
-    if (f?.type === 'application/pdf') setFile(f)
-    else setError('Only PDF files are accepted')
-  }, [])
-
-  async function handleUpload() {
-    if (!file) return
-    setError('')
-    setStage('uploading')
-    setUploadFraction(0)
-
-    try {
-      const res = await api.uploadDocumentWithProgress(file, setUploadFraction)
-      setDocId(res.document_id)
-      saveResumeState(res.document_id, file.name)
-      setStage('processing')
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Upload failed')
-      setStage('failed')
-    }
+  function choose(next: File) {
+    const problem = checkPdf(next)
+    setError(problem ?? '')
+    setFile(problem ? null : next)
+  }
+  function startOver() {
+    setFile(null)
+    reset()
   }
 
-  useEffect(() => {
-    if (stage !== 'processing' || !docId) return
-
-    const POLL_INTERVAL_MS = 2000
-    const MAX_CONSECUTIVE_FAILURES = 5
-    const MAX_WAIT_MS = 10 * 60 * 1000 // give up after 10 minutes of "still processing"
-    const startedAt = Date.now()
-    let consecutiveFailures = 0
-    let cancelled = false
-    let timeoutId: ReturnType<typeof setTimeout> | undefined
-
-    // Recursive setTimeout, not setInterval: a setInterval callback fires on
-    // a fixed clock regardless of whether the previous request finished, so
-    // a slow network could pile up overlapping documentStatus calls. This
-    // schedules the next poll only after the current one settles.
-    async function poll() {
-      if (cancelled) return
-      try {
-        const status = await api.documentStatus(docId!)
-        if (cancelled) return
-        consecutiveFailures = 0
-        if (status.status === 'completed') {
-          setLowConfidencePages(status.low_confidence_pages || 0)
-          setStage('completed')
-          clearResumeState()
-          return
-        }
-        if (status.status === 'failed') {
-          setError(status.error_message || 'Processing failed')
-          setStage('failed')
-          clearResumeState()
-          return
-        }
-      } catch (err) {
-        consecutiveFailures += 1
-        if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-          setError(
-            err instanceof Error
-              ? `Lost connection while checking status: ${err.message}`
-              : 'Lost connection while checking status',
-          )
-          setStage('failed')
-          return
-        }
-      }
-
-      if (Date.now() - startedAt >= MAX_WAIT_MS) {
-        setError('Still processing after 10 minutes. It may still finish -- check back from your document list.')
-        setStage('failed')
-        return
-      }
-
-      timeoutId = setTimeout(poll, POLL_INTERVAL_MS)
-    }
-
-    timeoutId = setTimeout(poll, POLL_INTERVAL_MS)
-    return () => {
-      cancelled = true
-      if (timeoutId) clearTimeout(timeoutId)
-    }
-  }, [stage, docId])
-
-  const stageIndex = STAGES.indexOf(stage as typeof STAGES[number])
-
   return (
-    <div className="mx-auto max-w-xl p-6 font-jakarta">
-      <h1 className="mb-6 font-display text-2xl italic text-ink">Upload Textbook</h1>
+    <div className="grid min-h-full lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)]">
+      <div className="relative min-h-44 overflow-hidden bg-mint lg:order-last lg:min-h-0">
+        <VideoBackdrop scene="upload" className="object-[60%_center]" />
+      </div>
+      <div className="mx-auto w-full max-w-xl animate-enter space-y-6 px-5 py-8 sm:px-8 lg:my-auto lg:py-12">
+        <div>
+          <h1 className="font-display text-4xl leading-tight sm:text-5xl">
+            Bring your textbook. Let's make it understandable.
+          </h1>
+          <p className="mt-3 text-muted">
+            ELYRA reads every page, then answers your questions and shows the pages it used.
+          </p>
+        </div>
 
-      {stage === 'idle' && (
-        <>
-          <div
-            onDragOver={e => { e.preventDefault(); setDragActive(true) }}
-            onDragLeave={() => setDragActive(false)}
-            onDrop={handleDrop}
-            onClick={() => inputRef.current?.click()}
-            className={`cursor-pointer rounded-xl border-2 border-dashed p-12 text-center transition ${
-              dragActive
-                ? 'border-lavender bg-lavender/10'
-                : 'border-ink/15 hover:border-lavender/60 hover:bg-ink/[0.02]'
-            }`}
-          >
-            <FileUp className="mx-auto h-10 w-10 text-ink/30" />
-            <p className="mt-3 text-sm font-medium text-ink/70">
-              Drag & drop a PDF here, or click to browse
-            </p>
-            <p className="mt-1 text-xs text-ink/40">Max 100MB</p>
-            <input
-              ref={inputRef}
-              type="file"
-              accept=".pdf"
-              className="hidden"
-              onChange={e => {
-                const f = e.target.files?.[0]
-                if (f) setFile(f)
-              }}
-            />
-          </div>
+        {error && <Notice>{error}</Notice>}
 
-          {file && (
-            <div className="mt-4 flex items-center justify-between rounded-lg border border-ink/10 bg-white p-3">
-              <div className="flex items-center gap-2">
-                <Upload className="h-4 w-4 text-lavender" />
-                <span className="text-sm font-medium text-ink">{file.name}</span>
-                <span className="text-xs text-ink/40">
-                  ({(file.size / 1024 / 1024).toFixed(1)} MB)
-                </span>
-              </div>
-              <button
-                onClick={handleUpload}
-                className="rounded-lg bg-ink px-4 py-1.5 text-sm font-medium text-ivory hover:bg-ink/90"
-              >
-                Upload
-              </button>
+        {!working && !file && (
+          <>
+            <DropZone onFile={choose} />
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-mint px-5 py-4">
+              <p className="text-sm">
+                <strong className="font-semibold">No PDF nearby?</strong> Try a three-page sample on algorithms.
+              </p>
+              <Button variant="secondary" size="sm" onClick={uploadSample}>
+                <Sparkles aria-hidden className="size-4" /> Use the sample
+              </Button>
             </div>
-          )}
-        </>
-      )}
+          </>
+        )}
 
-      {(stage === 'uploading' || stage === 'processing' || stage === 'completed') && (
-        <div className="rounded-xl border border-ink/10 bg-white p-6">
-          <p className="mb-4 text-sm font-medium text-ink">{file?.name}</p>
-
-          <div className="space-y-3">
-            {STAGES.map((s, i) => {
-              const isActive = i === stageIndex
-              const isDone = i < stageIndex || stage === 'completed'
-              return (
-                <div key={s} className="flex items-center gap-3">
-                  {isDone ? (
-                    <CheckCircle className="h-5 w-5 text-lavender" />
-                  ) : isActive ? (
-                    <Loader2 className="h-5 w-5 animate-spin text-lavender" />
-                  ) : (
-                    <div className="h-5 w-5 rounded-full border-2 border-ink/10" />
-                  )}
-                  <span className={`text-sm capitalize ${isActive ? 'font-medium text-ink' : isDone ? 'text-ink/60' : 'text-ink/30'}`}>
-                    {s === 'processing' ? 'OCR & Chunking' : s}
-                  </span>
-                </div>
-              )
-            })}
+        {!working && file && (
+          <div className="rounded-3xl border border-line bg-paper p-5 shadow-card">
+            <div className="flex items-center gap-3">
+              <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-peach/40">
+                <FileText aria-hidden className="size-6" strokeWidth={1.5} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold">{file.name}</p>
+                <p className="text-sm text-muted">{Math.max(0.1, file.size / 1024 / 1024).toFixed(1)} MB</p>
+              </div>
+              <IconButton label="Remove file" onClick={() => setFile(null)}>
+                <X aria-hidden className="size-5" />
+              </IconButton>
+            </div>
+            <Button size="lg" className="mt-5 w-full" onClick={() => void upload(file)}>
+              Upload and start reading
+            </Button>
           </div>
+        )}
 
-          {/* Progress bar */}
-          <div className="mt-4 h-2 overflow-hidden rounded-full bg-ink/5">
-            <div
-              className="h-full rounded-full bg-lavender transition-all duration-500"
-              style={{ width: `${stage === 'completed' ? 100 : stage === 'processing' ? 60 : 30}%` }}
-            />
+        {working && !failed && (
+          <div className="rounded-3xl border border-line bg-paper p-6 shadow-card">
+            <Progress uploading={uploading} status={status} reconnecting={reconnecting} />
+            {status?.status === 'completed' && (
+              <div className="space-y-3">
+                {unclear > 0 && (
+                  <p className="rounded-xl bg-peach/25 px-4 py-3 text-sm">
+                    {unclear === 1 ? '1 page was' : `${unclear} pages were`} hard to read, so answers from there may be
+                    less reliable. A clearer scan would help.
+                  </p>
+                )}
+                <ButtonLink to={`/chat/${documentId}`} size="lg" className="w-full">
+                  Start asking questions
+                </ButtonLink>
+                <Button variant="ghost" className="w-full" onClick={startOver}>
+                  Add another textbook
+                </Button>
+              </div>
+            )}
+            {uploading === null && status?.status !== 'completed' && (
+              <p className="text-sm text-muted">
+                You can leave this page. Your textbook will appear in your library when it is ready.
+              </p>
+            )}
           </div>
+        )}
 
-          {stage === 'completed' && lowConfidencePages > 0 && (
-            <p className="mt-4 rounded-lg bg-peach/15 px-3 py-2 text-xs text-ink/70">
-              {lowConfidencePages} page{lowConfidencePages === 1 ? '' : 's'} had uncertain OCR quality --
-              answers citing those pages may be less reliable.
-            </p>
-          )}
-
-          {stage === 'completed' && docId && (
-            <button
-              onClick={() => navigate(`/chat/${docId}`)}
-              className="mt-4 w-full rounded-lg bg-ink py-2 text-sm font-medium text-ivory hover:bg-ink/90"
-            >
-              Start chatting
-            </button>
-          )}
-        </div>
-      )}
-
-      {stage === 'failed' && (
-        <div className="rounded-xl border border-peach/40 bg-peach/10 p-6 text-center">
-          <XCircle className="mx-auto h-10 w-10 text-peach" />
-          <p className="mt-2 text-sm font-medium text-ink">{error}</p>
-          <button
-            onClick={() => { setStage('idle'); setFile(null); setError('') }}
-            className="mt-3 rounded-lg bg-ink px-4 py-1.5 text-sm font-medium text-ivory hover:bg-ink/90"
-          >
-            Try again
-          </button>
-        </div>
-      )}
-
-      {error && stage === 'idle' && (
-        <p className="mt-3 text-center text-sm text-peach">{error}</p>
-      )}
+        {failed && (
+          <div className="space-y-4">
+            <Notice>
+              <strong className="font-semibold">This textbook could not be read.</strong>
+              <p className="mt-1">{status.error_message || 'The PDF may be damaged or protected.'}</p>
+            </Notice>
+            <Button onClick={startOver}>Choose another PDF</Button>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

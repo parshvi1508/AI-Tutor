@@ -9,12 +9,17 @@ pydantic-settings
 
 # AI / LLM
 openai
-sentence-transformers
 tiktoken
+httpx
+# Embedding and reranking run on ONNX Runtime. Do not add sentence-transformers
+# back: it imports torch, which alone exceeds a small instance's memory.
+onnxruntime
+tokenizers<1  # 1.0 removed enable_truncation/enable_padding
+huggingface_hub
 
-# PDF processing and OCR
+# PDF processing. OCR of scanned pages (surya-ocr, torch) lives only in
+# ocr_service/requirements.txt; install that file too to OCR scans locally.
 PyMuPDF
-surya-ocr>=0.14.0,<0.15.0  # PINNED: code targets the verified 0.14.6 detection/recognition predictor API
 numpy
 opencv-python-headless
 

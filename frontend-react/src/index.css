@@ -1,118 +1,83 @@
 @import "tailwindcss";
 
-:root {
-  --brand: #6366f1;
-  --brand-dark: #4f46e5;
-}
-
 @theme {
   --color-ivory: #f8f5ee;
   --color-ink: #252638;
   --color-lime: #c9d96b;
   --color-lavender: #b9a5ea;
   --color-peach: #f2a88f;
+  --color-sky: #86b9d8;
   --color-mint: #e2f0e5;
+  --color-paper: #fffdf9;
+  /* Text-safe companions: the brand lavender is 2:1 on ivory, these pass AA. */
+  --color-violet: #5d45a3;
+  --color-muted: #5c5d70;
+  --color-line: #e3ddd0;
+
   --font-display: 'DM Serif Display', Georgia, serif;
-  --font-jakarta: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
-  --font-editorial: 'IBM Plex Mono', ui-monospace, monospace;
+  --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-reading: 'Inter', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  --shadow-card: 0 1px 2px rgb(37 38 56 / 0.05), 0 8px 24px -12px rgb(37 38 56 / 0.14);
+  --shadow-lift: 0 2px 4px rgb(37 38 56 / 0.06), 0 18px 40px -16px rgb(37 38 56 / 0.28);
+
+  --animate-enter: enter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-message: enter 220ms ease-out both;
+  --animate-drawer: drawer 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-body {
-  margin: 0;
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
-  -webkit-font-smoothing: antialiased;
+@keyframes enter {
+  from { opacity: 0; transform: translateY(10px); }
 }
 
-@keyframes word-reveal {
-  from {
-    opacity: 0;
-    transform: translateY(0.45em);
-    filter: blur(2px);
+@keyframes drawer {
+  from { transform: translateX(100%); }
+}
+
+@layer base {
+  html { color-scheme: light; }
+
+  body {
+    background: var(--color-ivory);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-    filter: blur(0);
+
+  h1, h2, h3 { text-wrap: balance; }
+
+  button:not(:disabled), [role='button'], label[for] { cursor: pointer; }
+
+  :focus-visible {
+    outline: 2px solid var(--color-violet);
+    outline-offset: 2px;
   }
+
+  dialog::backdrop { background: rgb(37 38 56 / 0.45); }
 }
 
-@keyframes fade-up {
-  from {
-    opacity: 0;
-    transform: translateY(14px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes label-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes panel-in {
-  from {
-    opacity: 0;
-    transform: translateX(28px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes drift {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-7px);
-  }
-}
-
-.anim-word {
-  display: inline-block;
-  opacity: 0;
-  animation: word-reveal 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.anim-fade-up {
-  opacity: 0;
-  animation: fade-up 0.45s ease-out forwards;
-}
-
-.anim-label {
-  opacity: 0;
-  animation: label-in 0.4s ease-out forwards;
-}
-
-.anim-panel {
-  opacity: 0;
-  animation: panel-in 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.anim-drift {
-  animation: drift 7s ease-in-out infinite;
-}
+/* Long-form answers */
+.prose-answer { font-family: var(--font-reading); line-height: 1.7; overflow-wrap: anywhere; }
+.prose-answer > * + * { margin-top: 0.75em; }
+.prose-answer ul { list-style: disc; padding-left: 1.25em; }
+.prose-answer ol { list-style: decimal; padding-left: 1.4em; }
+.prose-answer li + li { margin-top: 0.35em; }
+.prose-answer li::marker { color: var(--color-violet); }
+.prose-answer :is(h1, h2, h3, h4) { font-family: var(--font-sans); font-weight: 600; }
+.prose-answer a:not([data-page]) { color: var(--color-violet); text-decoration: underline; }
+.prose-answer code { font-family: var(--font-mono); font-size: 0.9em; background: rgb(37 38 56 / 0.06); padding: 0.1em 0.35em; border-radius: 4px; }
+.prose-answer pre { overflow-x: auto; background: var(--color-ink); color: var(--color-ivory); padding: 0.9em 1em; border-radius: 10px; }
+.prose-answer pre code { background: none; padding: 0; }
+.prose-answer table { display: block; overflow-x: auto; border-collapse: collapse; }
+.prose-answer :is(th, td) { border: 1px solid var(--color-line); padding: 0.4em 0.7em; text-align: left; }
+.prose-answer .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.25em 0; }
 
 @media (prefers-reduced-motion: reduce) {
-  .anim-word,
-  .anim-fade-up,
-  .anim-label,
-  .anim-panel {
-    animation: none;
-    opacity: 1;
-  }
-  .anim-drift {
-    animation: none;
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

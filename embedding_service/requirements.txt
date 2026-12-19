@@ -1,9 +1,7 @@
-# Pins mirror the versions verified for cp311/manylinux in the main
-# requirements.txt where the package is shared between both services --
-# keep them in sync when bumping either file.
-fastapi==0.141.1
-uvicorn[standard]==0.52.4
-gunicorn==23.0.0
-pydantic==2.13.5
-sentence-transformers
-numpy==2.4.6
+fastapi
+uvicorn[standard]
+gunicorn
+onnxruntime
+tokenizers<1  # 1.0 removed enable_truncation/enable_padding
+huggingface_hub
+numpy

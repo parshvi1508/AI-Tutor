@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, RateLimitError
 from openai.types.chat import ChatCompletionMessageParam
 
 from src.config import settings
@@ -55,7 +55,14 @@ async def stream_response(
 
     if not chunks:
         yield _sse("llm_chunk", {"text": "No relevant content found in this textbook."})
-        yield _sse("done", {"tokens_used": {"prompt": 0, "completion": 0}})
+        yield _sse(
+            "done",
+            {
+                "grounding_status": "insufficient",
+                "insufficient_evidence": True,
+                "tokens_used": {"prompt": 0, "completion": 0},
+            },
+        )
         return
 
     messages, prompt_tokens = build_prompt(query, chunks, history=history, learning_level=learning_level)
@@ -69,6 +76,10 @@ async def stream_response(
             stream=True,
             timeout=LLM_TIMEOUT,
         )
+    except RateLimitError:
+        logger.exception("LLM provider quota exhausted")
+        yield _sse("error", {"message": "The tutor has reached its AI usage limit. Please try again later."})
+        return
     except Exception:
         logger.exception("LLM streaming call failed")
         yield _sse("error", {"message": "LLM service temporarily unavailable"})

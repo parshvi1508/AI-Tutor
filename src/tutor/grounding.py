@@ -10,12 +10,33 @@ if TYPE_CHECKING:
 
 _PAGE_REF_PATTERN = re.compile(r"\[Page\s+(\d+)\]")
 
+# Models drift from the requested [Page X]: "[Pages 1, 2]", "【Page 3】", "[p. 4-6]".
+_LOOSE_PAGE_REF = re.compile(r"[\[【]\s*(?:pages?|pp?\.)\s*(\d[\d\s,\u2013-]*)[^\]】]{0,40}[\]】]", re.IGNORECASE)
+_MAX_RANGE = 20
+
 _INJECTION_PATTERNS = [
     re.compile(r"ignore\s+(all\s+)?previous\s+instructions", re.IGNORECASE),
     re.compile(r"you\s+are\s+now", re.IGNORECASE),
     re.compile(r"disregard\s+(all\s+)?prior", re.IGNORECASE),
     re.compile(r"forget\s+(everything|all)", re.IGNORECASE),
 ]
+
+
+def _expand_pages(spec: str) -> list[int]:
+    pages: list[int] = []
+    for part in spec.split(","):
+        numbers = [int(n) for n in re.findall(r"\d+", part)]
+        if len(numbers) == 2 and 0 < numbers[1] - numbers[0] <= _MAX_RANGE:
+            pages.extend(range(numbers[0], numbers[1] + 1))
+        else:
+            pages.extend(numbers)
+    return pages
+
+
+def normalize_page_references(response: str) -> str:
+    """Rewrites page references to the canonical [Page X] form, so citations
+    are validated and shown whichever style the model used."""
+    return _LOOSE_PAGE_REF.sub(lambda m: " ".join(f"[Page {p}]" for p in _expand_pages(m.group(1))), response)
 
 
 def extract_citations(response: str, chunks: list[RetrievalResult]) -> list[Citation]:
@@ -99,4 +120,4 @@ def strip_ungrounded_citations(response: str, invalid_pages: set[int]) -> str:
         return match.group(0)
 
     cleaned = _PAGE_REF_PATTERN.sub(_replace, response)
-    return re.sub(r"\s{2,}", " ", cleaned).strip()
+    return re.sub(r"[ \t]{2,}", " ", cleaned).strip()

@@ -12,22 +12,35 @@ export interface AuthTokens {
   user_id: string
 }
 
-export interface Document {
+export type DocumentState = 'pending' | 'processing' | 'completed' | 'failed'
+
+export interface Textbook {
   document_id: string
   filename: string
-  status: string
+  status: DocumentState
   total_pages: number | null
   created_at: string
 }
 
 export interface DocumentStatus {
   document_id: string
-  status: string
+  status: DocumentState
   total_pages: number | null
   chunks_count: number
   low_confidence_pages: number
   error_message: string | null
   created_at: string
+}
+
+export interface UploadResult {
+  document_id: string
+  status: string
+}
+
+export interface Heading {
+  block_id: string
+  title: string
+  page_number: number
 }
 
 export interface Citation {
@@ -37,26 +50,18 @@ export interface Citation {
   confidence: number
 }
 
-export interface QueryResponse {
-  answer: string
-  explanation: string[]
-  example: string | null
-  citations: Citation[]
-  grounding_status: string
-  follow_up_question: string | null
-  insufficient_evidence: boolean
-  tokens_used: { prompt: number; completion: number }
-  retrieval_scores: { chunk_id: string; rrf_score: number }[]
-}
-
-export interface SSEEvent {
-  event: string
-  data: Record<string, unknown>
-}
-
 export interface TranscriptionResult {
   text: string
   language: string
   confidence: number
   duration_seconds: number
+}
+
+/** Payload of the stream's closing `done` event. */
+export interface AnswerSummary {
+  answer?: string
+  explanation?: string[]
+  example?: string | null
+  follow_up_question?: string | null
+  grounding_status?: 'supported' | 'partial' | 'insufficient'
 }

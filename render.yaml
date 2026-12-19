@@ -26,11 +26,15 @@ services:
       - key: LLM_BASE_URL
         value: https://api.groq.com/openai/v1
       - key: LLM_MODEL
-        value: llama-3.3-70b-versatile
+        value: openai/gpt-oss-120b
       - key: EMBEDDING_MODEL
         value: intfloat/e5-base-v2
       - key: EMBEDDING_DIM
         value: "768"
+      # "base" peaks near 400MB on a 30s recording, too much beside the API on
+      # a 512MB instance; "tiny" peaks near 260MB. Raise it on a larger plan.
+      - key: WHISPER_MODEL
+        value: tiny
       - key: PROCESS_DOCUMENT_INLINE
         value: "false"
       - key: JWT_SECRET
@@ -53,19 +57,11 @@ services:
         sync: false
       - key: OCR_SERVICE_API_KEY
         sync: false
-      # Delegates e5-base-v2 inference (~438MB of weights) to the separate
-      # embedding-service below, so this instance's own memory stays well
-      # under its limit alongside the cross-encoder and Whisper models it
-      # still loads locally. Leave both unset to embed in this process
-      # instead (src/indexing/embedder.py falls back to the local path
-      # whenever EMBEDDING_SERVICE_URL is empty).
-      #
-      # Render doesn't let one service's env var reference another's internal
-      # URL by name in this file, so set this manually once
-      # aitutor-embedding-service exists: its onrender.com internal address,
-      # e.g. http://aitutor-embedding-service:10000 (see Render's dashboard ->
-      # that service -> internal address; internal traffic between services
-      # in the same region is plain HTTP, not HTTPS).
+      # Delegates embedding and reranking to the separate embedding-service
+      # below. Leave both unset to run the same ONNX models in this process.
+      # Set it manually to that service's internal address, as for
+      # OCR_SERVICE_URL above, e.g. http://aitutor-embedding-service:10000
+      # (the containers bind to the PORT that Render injects, 10000).
       - key: EMBEDDING_SERVICE_URL
         sync: false
       - key: EMBEDDING_SERVICE_API_KEY

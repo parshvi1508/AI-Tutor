@@ -1,102 +1,96 @@
-import { Save } from 'lucide-react'
-import { useState } from 'react'
-import { useAuth } from '../lib/auth'
+import { LogOut } from 'lucide-react'
+import { useId, type ReactNode } from 'react'
+import { Button } from '../components/ui/Button'
+import { RadioCards, Switch, type Option } from '../components/ui/Choice'
+import { VideoBackdrop } from '../components/ui/VideoBackdrop'
+import { useAuth } from '../lib/auth-context'
+import { savePreferences, usePreferences, type LearningLevel } from '../lib/preferences'
 
-const LEVELS = ['beginner', 'intermediate', 'advanced'] as const
+const LEVELS: Option<LearningLevel>[] = [
+  { value: 'beginner', label: 'Beginner', hint: 'Simple words and everyday examples' },
+  { value: 'intermediate', label: 'Intermediate', hint: 'Standard terms, basics assumed' },
+  { value: 'advanced', label: 'Advanced', hint: 'Concise and technical' },
+]
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-5 rounded-2xl border border-line bg-paper p-5 shadow-card sm:p-6">
+      <h2 className="text-lg font-bold">{title}</h2>
+      {children}
+    </section>
+  )
+}
 
 export function SettingsPage() {
-  const { user } = useAuth()
-  const [level, setLevel] = useState<string>(() => localStorage.getItem('learning_level') || 'intermediate')
-  const [voiceEnabled, setVoiceEnabled] = useState(() => localStorage.getItem('voice_enabled') !== 'false')
-  const [voiceSpeed, setVoiceSpeed] = useState(() => Number(localStorage.getItem('voice_speed') || '1'))
-  const [saved, setSaved] = useState(false)
-
-  function handleSave() {
-    localStorage.setItem('learning_level', level)
-    localStorage.setItem('voice_enabled', String(voiceEnabled))
-    localStorage.setItem('voice_speed', String(voiceSpeed))
-    setSaved(true)
-    setTimeout(() => setSaved(false), 2000)
-  }
+  const { user, logout } = useAuth()
+  const { level, voice, speed, motion } = usePreferences()
+  const speedId = useId()
+  const joined = user && new Date(user.created_at).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
 
   return (
-    <div className="mx-auto max-w-lg p-6 font-jakarta">
-      <h1 className="mb-6 font-display text-2xl italic text-ink">Settings</h1>
+    <div className="grid min-h-full lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)]">
+      <div className="relative min-h-40 overflow-hidden bg-lavender lg:min-h-0">
+        <VideoBackdrop scene="settings" />
+      </div>
+      <div className="mx-auto w-full max-w-2xl animate-enter space-y-5 px-4 py-8 sm:px-8 lg:py-12">
+        <div className="pb-2">
+          <h1 className="font-display text-4xl sm:text-5xl">Make ELYRA yours.</h1>
+          <p className="mt-2 text-muted">Changes save as you make them, on this device.</p>
+        </div>
 
-      <div className="space-y-6 rounded-xl border border-ink/10 bg-white p-6">
-        {/* Profile */}
-        <section>
-          <h2 className="mb-3 font-editorial text-xs uppercase tracking-[0.2em] text-ink/40">Profile</h2>
-          <div className="rounded-lg bg-ivory px-4 py-3">
-            <p className="text-sm font-medium text-ink">{user?.email}</p>
-            <p className="text-xs capitalize text-ink/40">{user?.role} account</p>
+        <Section title="Learning">
+          <RadioCards
+            legend="How should ELYRA explain things?"
+            options={LEVELS}
+            value={level}
+            onChange={(next) => savePreferences({ level: next })}
+          />
+        </Section>
+
+        <Section title="Voice and motion">
+          <Switch
+            label="Read answers aloud"
+            hint="Shows a Listen button under each answer"
+            checked={voice}
+            onChange={(next) => savePreferences({ voice: next })}
+          />
+          {voice && (
+            <div>
+              <label htmlFor={speedId} className="flex justify-between text-sm font-semibold">
+                Reading speed <span className="font-mono font-normal">{speed}x</span>
+              </label>
+              <input
+                id={speedId}
+                type="range"
+                min={0.5}
+                max={2}
+                step={0.25}
+                value={speed}
+                onChange={(e) => savePreferences({ speed: Number(e.target.value) })}
+                className="mt-2 w-full accent-violet"
+              />
+            </div>
+          )}
+          <Switch
+            label="Background motion"
+            hint="Turn off for still images and less data"
+            checked={motion}
+            onChange={(next) => savePreferences({ motion: next })}
+          />
+        </Section>
+
+        <Section title="Account">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="truncate font-semibold">{user?.email}</p>
+              <p className="text-sm text-muted">Learning with ELYRA since {joined}</p>
+            </div>
+            <Button variant="secondary" onClick={logout}>
+              <LogOut aria-hidden className="size-4" /> Sign out
+            </Button>
           </div>
-        </section>
-
-        {/* Learning Level */}
-        <section>
-          <h2 className="mb-3 font-editorial text-xs uppercase tracking-[0.2em] text-ink/40">Learning Level</h2>
-          <div className="flex gap-2">
-            {LEVELS.map(l => (
-              <button
-                key={l}
-                onClick={() => setLevel(l)}
-                className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium capitalize transition ${
-                  level === l
-                    ? 'bg-ink text-ivory'
-                    : 'bg-ivory text-ink/60 hover:bg-lavender/15'
-                }`}
-              >
-                {l}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        {/* Voice Preferences */}
-        <section>
-          <h2 className="mb-3 font-editorial text-xs uppercase tracking-[0.2em] text-ink/40">Voice</h2>
-          <div className="space-y-3">
-            <label className="flex items-center justify-between">
-              <span className="text-sm text-ink/70">Enable voice responses</span>
-              <button
-                role="switch"
-                aria-checked={voiceEnabled}
-                onClick={() => setVoiceEnabled(!voiceEnabled)}
-                className={`relative h-6 w-11 rounded-full transition ${voiceEnabled ? 'bg-lavender' : 'bg-ink/15'}`}
-              >
-                <span
-                  className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition ${voiceEnabled ? 'translate-x-5' : ''}`}
-                />
-              </button>
-            </label>
-
-            {voiceEnabled && (
-              <div>
-                <label className="mb-1 block text-sm text-ink/70">
-                  Speed: {voiceSpeed}x
-                </label>
-                <input
-                  type="range"
-                  min="0.5"
-                  max="2"
-                  step="0.25"
-                  value={voiceSpeed}
-                  onChange={e => setVoiceSpeed(Number(e.target.value))}
-                  className="w-full accent-lavender"
-                />
-              </div>
-            )}
-          </div>
-        </section>
-
-        <button
-          onClick={handleSave}
-          className="flex w-full items-center justify-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-sm font-medium text-ivory transition hover:bg-ink/90"
-        >
-          <Save className="h-4 w-4" />
-          {saved ? 'Saved!' : 'Save preferences'}
-        </button>
+          <p className="text-sm text-muted">Signing out also clears your conversations from this device.</p>
+        </Section>
       </div>
     </div>
   )

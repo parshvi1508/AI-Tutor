@@ -14,7 +14,7 @@ class TestEmbedder:
         try:
             vecs = await embedder.embed_texts(["Hello world"])
         except Exception:
-            pytest.skip("sentence-transformers not installed")
+            pytest.skip("embedding model not available")
         assert len(vecs) == 1
         assert len(vecs[0]) == embedder.dim
 
@@ -23,7 +23,7 @@ class TestEmbedder:
         try:
             vecs = await embedder.embed_texts(["Hello", "World", "Test"])
         except Exception:
-            pytest.skip("sentence-transformers not installed")
+            pytest.skip("embedding model not available")
         assert len(vecs) == 3
 
     @pytest.mark.asyncio
@@ -31,7 +31,7 @@ class TestEmbedder:
         try:
             vec = await embedder.embed_query("test query")
         except Exception:
-            pytest.skip("sentence-transformers not installed")
+            pytest.skip("embedding model not available")
         assert len(vec) == embedder.dim
 
     @pytest.mark.asyncio
@@ -39,7 +39,7 @@ class TestEmbedder:
         try:
             vecs = await embedder.embed_texts(["Normalize me"])
         except Exception:
-            pytest.skip("sentence-transformers not installed")
+            pytest.skip("embedding model not available")
         import numpy as np
 
         norm = np.linalg.norm(vecs[0])

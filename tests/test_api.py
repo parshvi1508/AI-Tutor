@@ -124,7 +124,11 @@ async def test_synthesize_requires_auth(app_client):
 
 
 @pytest.mark.asyncio
-async def test_synthesize_tts_unavailable(app_client):
+async def test_synthesize_tts_unavailable(app_client, monkeypatch):
+    from src.api.deps import state
+    from src.voice.tts import TextToSpeech
+
+    monkeypatch.setattr(state, "tts", TextToSpeech(model_path="missing.onnx", voices_path="missing.bin"))
     headers = await _auth_headers(app_client, "synthesize_unavailable@example.com")
     resp = await app_client.post(
         "/v1/voice/synthesize",
@@ -239,3 +243,32 @@ async def test_refresh_token(app_client):
     )
     assert resp.status_code == 200
     assert "access_token" in resp.json()
+
+
+@pytest.mark.asyncio
+async def test_outline_lists_headings_in_order_for_owner_only(app_client, db_pool):
+    owner = await _auth_headers(app_client, "outline_owner@example.com")
+    other = await _auth_headers(app_client, "outline_other@example.com")
+    owner_id = (await app_client.get("/v1/auth/me", headers=owner)).json()["user_id"]
+    doc_id = await db_pool.fetchval(
+        "INSERT INTO documents (filename, checksum_sha256, owner_id) VALUES ('b.pdf', 'outline', $1::text::uuid) "
+        "RETURNING document_id",
+        owner_id,
+    )
+    for page, order, kind, text in [(2, 0, "heading", "Two"), (1, 1, "paragraph", "body"), (1, 0, "heading", "One")]:
+        await db_pool.execute(
+            "INSERT INTO content_blocks (document_id, block_type, content, page_number, sequence_order) "
+            "VALUES ($1, $2, $3, $4, $5)",
+            doc_id,
+            kind,
+            text,
+            page,
+            order,
+        )
+
+    resp = await app_client.get(f"/v1/documents/{doc_id}/outline", headers=owner)
+    assert resp.status_code == 200
+    assert [(h["title"], h["page_number"]) for h in resp.json()["headings"]] == [("One", 1), ("Two", 2)]
+
+    assert (await app_client.get(f"/v1/documents/{doc_id}/outline", headers=other)).status_code == 403
+    assert (await app_client.get(f"/v1/documents/{doc_id}/outline")).status_code == 401

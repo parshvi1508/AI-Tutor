@@ -33,7 +33,7 @@ def _result(content: str, rrf: float = 0.5) -> FakeResult:
 
 
 class FakeCrossEncoderModel:
-    """Stands in for sentence_transformers.CrossEncoder: maps content to a
+    """Stands in for OnnxCrossEncoder: maps content to a
     fixed relevance score instead of running a real model."""
 
     def __init__(self, scores_by_content: dict[str, float]):
@@ -86,13 +86,30 @@ class TestCrossEncoderReranker:
 
     @pytest.mark.asyncio
     async def test_real_model_loads_if_installed(self):
-        """Smoke test against the real cross-encoder; skipped if sentence-transformers
-        or the model weights aren't available (mirrors tests/test_embedding.py)."""
+        """Smoke test against the real cross-encoder; skipped if
+        the model weights aren't available (mirrors tests/test_embedding.py)."""
         reranker = CrossEncoderReranker()
         results = [_result("Paris is the capital of France."), _result("Bananas are yellow.")]
         try:
             ranked = reranker.rerank_sync("What is the capital of France?", results, top_k=2)
         except Exception:
-            pytest.skip("sentence-transformers / cross-encoder model not installed")
+            pytest.skip("cross-encoder model not available")
         assert len(ranked) == 2
         assert ranked[0].content == "Paris is the capital of France."
+
+    def test_delegates_to_inference_service_when_configured(self, monkeypatch):
+        from src.config import settings
+
+        calls = []
+
+        def fake_post(base_url, path, payload):
+            calls.append((base_url, path, payload["passages"]))
+            return {"scores": [0.1, 0.9]}
+
+        monkeypatch.setattr(settings, "EMBEDDING_SERVICE_URL", "http://embedding-service:8002")
+        monkeypatch.setattr("src.indexing.inference_client.post_json", fake_post)
+
+        ranked = CrossEncoderReranker().rerank_sync("q", [_result("low"), _result("high")], top_k=1)
+
+        assert [r.content for r in ranked] == ["high"]
+        assert calls == [("http://embedding-service:8002", "/v1/rerank", ["low", "high"])]

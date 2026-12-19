@@ -1,16 +1,15 @@
-# Pins mirror the versions verified for cp311/manylinux in the main
-# requirements.txt where the package is shared between both services --
-# keep them in sync when bumping either file.
-fastapi==0.141.1
-uvicorn[standard]==0.52.4
-gunicorn==23.0.0
-python-multipart==0.0.6
-pydantic==2.13.5
-PyMuPDF==2.3
-surya-ocr>=0.14.0,<0.15.0
-numpy==2.4.6
-opencv-python-headless==4.14.0.94
-# camelot-py[base] needs the ghostscript apt package installed above.
+# CPU-only torch: the default Linux wheel pulls in several GB of CUDA libraries.
+--extra-index-url https://download.pytorch.org/whl/cpu
+fastapi
+uvicorn[standard]
+gunicorn
+python-multipart
+pydantic
+PyMuPDF
+surya-ocr>=0.14.0,<0.15.0  # code targets the 0.14 predictor API
+numpy
+opencv-python-headless
+# camelot-py[base] needs the ghostscript apt package installed in the Dockerfile.
 camelot-py[base]
 # pix2tex: optional LaTeX-from-image extraction (torch-based, large install).
 # Lazily imported in src/ocr/equations.py; equation extraction degrades to

@@ -1,240 +1,170 @@
-export const BASE = import.meta.env.VITE_API_URL ?? ''
+import { readEvents, type ServerEvent } from './sse'
+import type {
+  AuthTokens,
+  DocumentStatus,
+  Heading,
+  Textbook,
+  TranscriptionResult,
+  UploadResult,
+  User,
+} from './types'
 
-interface StoredAuth {
-  access_token: string
-  refresh_token: string
-  [key: string]: unknown
+const BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
+const AUTH_KEY = 'auth'
+export const AUTH_EXPIRED_EVENT = 'elyra:auth-expired'
+
+/** status 0 means the request never reached the server. */
+export class ApiError extends Error {
+  status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
 }
 
-function getAuth(): StoredAuth | null {
-  const raw = localStorage.getItem('auth')
-  if (!raw) return null
+export function readTokens(): AuthTokens | null {
   try {
-    return JSON.parse(raw)
+    return JSON.parse(localStorage.getItem(AUTH_KEY) ?? 'null')
   } catch {
     return null
   }
 }
 
-function getToken(): string | null {
-  return getAuth()?.access_token ?? null
+export function writeTokens(tokens: AuthTokens | null) {
+  if (tokens) localStorage.setItem(AUTH_KEY, JSON.stringify(tokens))
+  else localStorage.removeItem(AUTH_KEY)
 }
 
-// Concurrent requests that 401 at the same time must share one refresh call,
-// not each trigger their own (which would race on localStorage and burn the
-// refresh token's single use against the backend's /auth/refresh endpoint).
-let refreshPromise: Promise<string | null> | null = null
+async function send(path: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(`${BASE}${path}`, init)
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err
+    throw new ApiError('Could not reach ELYRA. Check your connection and try again.', 0)
+  }
+}
 
-async function refreshAccessToken(): Promise<string | null> {
-  const auth = getAuth()
-  if (!auth?.refresh_token) return null
+async function toError(res: Response): Promise<ApiError> {
+  const body = await res.json().catch(() => ({}))
+  if (res.status === 429 && body.retry_after) {
+    return new ApiError(`${body.message}. Try again in ${body.retry_after} seconds.`, 429)
+  }
+  return new ApiError(body.message || `Something went wrong (error ${res.status}).`, res.status)
+}
 
-  if (!refreshPromise) {
-    refreshPromise = (async () => {
-      try {
-        const res = await fetch(`${BASE}/v1/auth/refresh`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refresh_token: auth.refresh_token }),
-        })
-        if (!res.ok) return null
-        const data = await res.json()
-        localStorage.setItem('auth', JSON.stringify({ ...auth, access_token: data.access_token }))
-        return data.access_token as string
-      } catch {
-        return null
-      }
-    })().finally(() => {
-      refreshPromise = null
+// Concurrent requests that 401 together share one refresh call instead of
+// racing each other on localStorage.
+let refreshing: Promise<boolean> | null = null
+
+function refreshAccessToken(): Promise<boolean> {
+  refreshing ??= (async () => {
+    const tokens = readTokens()
+    if (!tokens?.refresh_token) return false
+    const res = await send('/v1/auth/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: tokens.refresh_token }),
     })
-  }
-  return refreshPromise
+    if (res.status >= 500) throw await toError(res)
+    if (!res.ok) return false
+    writeTokens({ ...tokens, access_token: (await res.json()).access_token })
+    return true
+  })().finally(() => {
+    refreshing = null
+  })
+  return refreshing
 }
 
-async function request<T>(
-  path: string,
-  opts: RequestInit = {},
-  isRetry = false,
-): Promise<T> {
-  const token = getToken()
-  const headers: Record<string, string> = {
-    ...(opts.headers as Record<string, string> || {}),
-  }
-  if (token) headers['Authorization'] = `Bearer ${token}`
-  if (!(opts.body instanceof FormData)) {
-    headers['Content-Type'] = 'application/json'
-  }
+/** Authenticated fetch used by every call below, streams and files included,
+ * so an expired access token is refreshed once wherever it surfaces. */
+async function authFetch(path: string, init: RequestInit = {}, mayRefresh = true): Promise<Response> {
+  const headers = new Headers(init.headers)
+  const token = readTokens()?.access_token
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  if (typeof init.body === 'string') headers.set('Content-Type', 'application/json')
 
-  const res = await fetch(`${BASE}${path}`, { ...opts, headers })
-  const isAuthEndpoint =
-    path.startsWith('/v1/auth/login') ||
-    path.startsWith('/v1/auth/register') ||
-    path.startsWith('/v1/auth/refresh')
-
-  if (res.status === 401 && !isAuthEndpoint) {
-    // An expired access token shouldn't force a re-login if the refresh
-    // token is still good: try one silent refresh-and-retry before giving up.
-    if (!isRetry) {
-      const newToken = await refreshAccessToken()
-      if (newToken) {
-        return request<T>(path, opts, true)
-      }
-    }
-    localStorage.removeItem('auth')
-    window.location.href = '/login'
-    throw new Error('Unauthorized')
+  const res = await send(path, { ...init, headers })
+  if (res.ok) return res
+  if (res.status === 401) {
+    if (mayRefresh && (await refreshAccessToken())) return authFetch(path, init, false)
+    window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT))
   }
+  throw await toError(res)
+}
 
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}))
-    throw new Error(body.message || `Request failed: ${res.status}`)
-  }
-
-  if (res.status === 204) return undefined as T
+async function authenticate(action: 'login' | 'register', email: string, password: string): Promise<AuthTokens> {
+  const res = await send(`/v1/auth/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  })
+  if (!res.ok) throw await toError(res)
   return res.json()
 }
 
+const json = async <T>(path: string, init?: RequestInit): Promise<T> => (await authFetch(path, init)).json()
+
 export const api = {
-  register(email: string, password: string) {
-    return request('/v1/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    })
-  },
+  login: (email: string, password: string) => authenticate('login', email, password),
+  register: (email: string, password: string) => authenticate('register', email, password),
+  me: () => json<User>('/v1/auth/me'),
 
-  login(email: string, password: string) {
-    return request('/v1/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    })
+  listDocuments: async () => (await json<{ documents: Textbook[] }>('/v1/documents')).documents,
+  documentStatus: (id: string) => json<DocumentStatus>(`/v1/documents/${id}/status`),
+  documentOutline: async (id: string) =>
+    (await json<{ headings: Heading[] }>(`/v1/documents/${id}/outline`)).headings,
+  deleteDocument: async (id: string) => {
+    await authFetch(`/v1/documents/${id}`, { method: 'DELETE' })
   },
+  documentFile: async (id: string) => (await authFetch(`/v1/documents/${id}/file`)).blob(),
 
-  me() {
-    return request('/v1/auth/me')
-  },
-
-  listDocuments() {
-    return request<{ documents: import('./types').Document[] }>('/v1/documents')
-  },
-
-  uploadDocument(file: File) {
-    const form = new FormData()
-    form.append('file', file)
-    return request<{ document_id: string; status: string; status_url: string }>(
-      '/v1/documents/upload',
-      { method: 'POST', body: form },
-    )
-  },
-
-  // XMLHttpRequest, not fetch: fetch has no upload-progress event, and a
-  // 100MB PDF upload over a slow connection is exactly the case where a real
-  // percentage (not a guessed one) matters most.
-  uploadDocumentWithProgress(
-    file: File,
-    onProgress: (fraction: number) => void,
-  ): Promise<{ document_id: string; status: string; status_url: string }> {
+  // XMLHttpRequest because fetch has no upload-progress event.
+  async uploadDocument(file: File, onProgress: (fraction: number) => void): Promise<UploadResult> {
+    // Refreshes an expired token first: XHR bypasses authFetch's retry, and
+    // failing after a 100MB upload would be the worst time to find out.
+    await api.me()
     return new Promise((resolve, reject) => {
       const form = new FormData()
       form.append('file', file)
-
       const xhr = new XMLHttpRequest()
       xhr.open('POST', `${BASE}/v1/documents/upload`)
-      const token = getToken()
-      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
-
-      xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) onProgress(e.loaded / e.total)
-      }
-      xhr.onerror = () => reject(new Error('Upload failed'))
+      xhr.setRequestHeader('Authorization', `Bearer ${readTokens()?.access_token ?? ''}`)
+      xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total)
+      xhr.onerror = () => reject(new ApiError('The upload was interrupted. Check your connection and try again.', 0))
       xhr.onload = () => {
-        let body: Record<string, unknown> = {}
+        let body: Partial<UploadResult> & { message?: string } = {}
         try {
           body = JSON.parse(xhr.responseText)
         } catch {
-          // non-JSON body falls through to the status-based error below
+          // Not JSON (a proxy error page): handled by the status check below.
         }
-        if (xhr.status >= 200 && xhr.status < 300) {
-          resolve(body as { document_id: string; status: string; status_url: string })
-        } else {
-          reject(new Error((body.message as string) || `Upload failed: ${xhr.status}`))
-        }
+        // 409: this user already uploaded the same file, so just open that one.
+        if ((xhr.status < 300 || xhr.status === 409) && body.document_id) resolve(body as UploadResult)
+        else reject(new ApiError(body.message || `The upload failed (error ${xhr.status}).`, xhr.status))
       }
       xhr.send(form)
     })
   },
 
-  documentStatus(id: string) {
-    return request<import('./types').DocumentStatus>(`/v1/documents/${id}/status`)
+  async askStream(
+    body: { document_id: string; query: string; session_id: string; learning_level: string },
+    signal: AbortSignal,
+  ): Promise<AsyncGenerator<ServerEvent>> {
+    const res = await authFetch('/v1/query/stream', { method: 'POST', body: JSON.stringify(body), signal })
+    return readEvents(res.body!)
   },
 
-  async documentFileUrl(id: string): Promise<string> {
-    const token = getToken()
-    const res = await fetch(`${BASE}/v1/documents/${id}/file`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-    if (!res.ok) throw new Error(`Failed to load PDF: ${res.status}`)
-    const blob = await res.blob()
-    return URL.createObjectURL(blob)
-  },
-
-  deleteDocument(id: string) {
-    return request(`/v1/documents/${id}`, { method: 'DELETE' })
-  },
-
-  query(documentId: string, query: string, sessionId?: string) {
-    return request<import('./types').QueryResponse>('/v1/query', {
-      method: 'POST',
-      body: JSON.stringify({
-        document_id: documentId,
-        query,
-        session_id: sessionId || undefined,
-        learning_level: localStorage.getItem('learning_level') || undefined,
-      }),
-    })
-  },
-
-  queryStream(
-    documentId: string,
-    query: string,
-    sessionId?: string,
-  ): EventSource | ReadableStream {
-    const token = getToken()
-    const body = JSON.stringify({
-      document_id: documentId,
-      query,
-      session_id: sessionId || undefined,
-    })
-
-    return fetch(`${BASE}/v1/query/stream`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body,
-    }).then(res => {
-      if (!res.ok) throw new Error(`Stream failed: ${res.status}`)
-      return res.body!
-    }) as unknown as ReadableStream
-  },
-
-  transcribe(audioBlob: Blob) {
+  async transcribe(audio: Blob): Promise<TranscriptionResult> {
     const form = new FormData()
-    form.append('audio', audioBlob, 'recording.webm')
-    return request<import('./types').TranscriptionResult>(
-      '/v1/voice/transcribe',
-      { method: 'POST', body: form },
-    )
+    form.append('audio', audio, audio.type.includes('mp4') ? 'recording.m4a' : 'recording.webm')
+    return json('/v1/voice/transcribe', { method: 'POST', body: form })
   },
 
-  synthesize(text: string) {
-    const token = getToken()
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-    if (token) headers['Authorization'] = `Bearer ${token}`
-    return fetch(`${BASE}/v1/voice/synthesize`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ text }),
-    })
+  /** Null when the server has no speech model available. */
+  async synthesize(text: string, signal: AbortSignal): Promise<Blob | null> {
+    const res = await authFetch('/v1/voice/synthesize', { method: 'POST', body: JSON.stringify({ text }), signal })
+    return res.headers.get('content-type')?.includes('audio') ? res.blob() : null
   },
 }

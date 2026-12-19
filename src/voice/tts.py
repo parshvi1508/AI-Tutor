@@ -2,14 +2,18 @@ import io
 import logging
 import re
 import struct
+from pathlib import Path
 from typing import Any
 
+from src.config import settings
 from src.models.voice import TTSResult
+from src.voice.download_models import kokoro_files
+from src.voice.runtime import VoiceWorkerError, voice_runtime
 
 logger = logging.getLogger(__name__)
 
 MAX_TEXT_LENGTH = 5000
-SYNTHESIZE_TIMEOUT = 30
+SYNTHESIZE_TIMEOUT = 300.0
 
 _LATEX_MARKER = re.compile(r"\[LaTeX:.*?\]", re.DOTALL)
 
@@ -17,6 +21,62 @@ _LATEX_MARKER = re.compile(r"\[LaTeX:.*?\]", re.DOTALL)
 def _strip_latex_for_speech(text: str) -> str:
     """TTS reads an equation description, not raw LaTeX (spec 5.3)."""
     return _LATEX_MARKER.sub("an equation", text)
+
+
+# Kokoro's memory grows with input length: ~90 characters peaks near 340MB,
+# while 900 in one call was measured at 895MB.
+MAX_SEGMENT_CHARS = 90
+_PAUSES = (re.compile(r"(?<=[.!?])\s+"), re.compile(r"(?<=[,;:])\s+"), re.compile(r"\s+"))
+
+
+def split_for_speech(text: str, pauses: tuple[re.Pattern[str], ...] = _PAUSES) -> list[str]:
+    """Splits at sentence ends, then clause ends, then words, only as deep as
+    needed to keep each segment within MAX_SEGMENT_CHARS. Order is preserved."""
+    text = text.strip()
+    if len(text) <= MAX_SEGMENT_CHARS:
+        return [text] if text else []
+    if not pauses:
+        return [text[i : i + MAX_SEGMENT_CHARS] for i in range(0, len(text), MAX_SEGMENT_CHARS)]
+    segments: list[str] = []
+    for piece in pauses[0].split(text):
+        for part in split_for_speech(piece, pauses[1:]):
+            if segments and pauses[0] is not _PAUSES[0] and len(segments[-1]) + len(part) < MAX_SEGMENT_CHARS:
+                segments[-1] = f"{segments[-1]} {part}"
+            else:
+                segments.append(part)
+    return segments
+
+
+_kokoro: Any = None
+
+
+def _load_kokoro(model_path: str | None, voices_path: str | None) -> None:
+    """Runs in the voice worker process, as does _synthesize_in_worker."""
+    global _kokoro
+    if _kokoro is None:
+        from kokoro_onnx import Kokoro
+
+        from src.voice.kokoro_session import BoundedSession
+
+        if not (model_path and voices_path):
+            model_path, voices_path = map(str, kokoro_files(Path(settings.KOKORO_MODEL_DIR)))
+        _kokoro = Kokoro.from_session(BoundedSession(model_path), voices_path)
+
+
+def _synthesize_in_worker(
+    model_path: str | None, voices_path: str | None, voice: str, segments: list[str]
+) -> TTSResult:
+    import numpy as np
+
+    _load_kokoro(model_path, voices_path)
+    parts = [_kokoro.create(segment, voice=voice, speed=1.0) for segment in segments]
+    samples, sample_rate = np.concatenate([audio for audio, _ in parts]), parts[0][1]
+    return TTSResult(
+        audio_bytes=_samples_to_wav(samples, sample_rate),
+        format="wav",
+        duration_seconds=len(samples) / sample_rate,
+        sample_rate=sample_rate,
+    )
 
 
 class TextToSpeech:
@@ -27,84 +87,37 @@ class TextToSpeech:
         voices_path: str | None = None,
     ):
         self._voice = voice
-        self._model: Any = None
-        self._model_path = model_path
-        self._voices_path = voices_path
-
-    def _load_model(self) -> None:
-        if self._model is not None:
-            return
-        try:
-            from kokoro_onnx import Kokoro
-
-            logger.info("Loading Kokoro TTS model")
-            if self._model_path and self._voices_path:
-                self._model = Kokoro(self._model_path, self._voices_path)
-            else:
-                self._resolve_model_paths()
-                self._model = Kokoro(self._model_path, self._voices_path)
-        except ImportError:
-            logger.warning("kokoro-onnx not installed, TTS unavailable")
-            raise
-        except Exception:
-            logger.exception("Failed to load Kokoro TTS model")
-            raise
-
-    def _resolve_model_paths(self) -> None:
-        from huggingface_hub import hf_hub_download
-
-        repo = "hexgrad/Kokoro-82M-v1.1-ONNX"
-        self._model_path = hf_hub_download(repo, "kokoro-v1.1.onnx")
-        self._voices_path = hf_hub_download(repo, "voices-v1.1.bin")
+        self._files = (model_path, voices_path)
 
     @property
     def available(self) -> bool:
         try:
-            self._load_model()
+            voice_runtime.call("tts", _load_kokoro, self._files, SYNTHESIZE_TIMEOUT)
             return True
-        except Exception:
+        except VoiceWorkerError:
+            logger.exception("Kokoro unavailable")
             return False
 
-    def _synthesize_sync(self, text: str) -> TTSResult | None:
-        try:
-            samples, sample_rate = self._model.create(text, voice=self._voice, speed=1.0)
-            wav_bytes = _samples_to_wav(samples, sample_rate)
-            duration = len(samples) / sample_rate
-            return TTSResult(
-                audio_bytes=wav_bytes,
-                format="wav",
-                duration_seconds=duration,
-                sample_rate=sample_rate,
-            )
-        except Exception:
-            logger.exception("TTS synthesis failed")
-            return None
-
     async def synthesize(self, text: str) -> TTSResult | None:
-        if not text.strip():
-            return None
-
-        try:
-            self._load_model()
-        except Exception:
-            logger.warning("TTS model not available")
-            return None
-
         text = _strip_latex_for_speech(text)
-
         if len(text) > MAX_TEXT_LENGTH:
             text = text[:MAX_TEXT_LENGTH] + "..."
+        segments = split_for_speech(text)
+        if not segments:
+            return None
 
         import asyncio
 
         from src.api.deps import thread_pool
 
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
-            thread_pool,
-            self._synthesize_sync,
-            text,
-        )
+        args = (*self._files, self._voice, segments)
+        try:
+            return await asyncio.get_running_loop().run_in_executor(
+                thread_pool, voice_runtime.call, "tts", _synthesize_in_worker, args, SYNTHESIZE_TIMEOUT
+            )
+        except VoiceWorkerError:
+            logger.exception("TTS synthesis failed")
+            return None
 
 
 def _samples_to_wav(samples, sample_rate: int) -> bytes:

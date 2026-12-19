@@ -12,7 +12,7 @@ class Settings(BaseSettings):
 
     LLM_API_KEY: str
     LLM_BASE_URL: str = "https://api.groq.com/openai/v1"
-    LLM_MODEL: str = "llama-3.3-70b-versatile"
+    LLM_MODEL: str = "openai/gpt-oss-120b"
 
     WHISPER_MODEL: str = "base"
     LOG_LEVEL: str = "INFO"
@@ -56,9 +56,11 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str = "intfloat/e5-base-v2"
     EMBEDDING_DIM: int = 768
 
-    # When set, embedding inference (Embedder) is delegated to the standalone
-    # embedding_service/ instead of loading the e5-base-v2 weights (~438MB)
-    # in this process. Empty means embed locally, as before the split.
+    KOKORO_MODEL_DIR: str = "data/models"
+
+    # When set, embedding (Embedder) and reranking (CrossEncoderReranker) are
+    # delegated to the standalone embedding_service/ instead of loading those
+    # models in this process. Empty means run both locally.
     EMBEDDING_SERVICE_URL: str = ""
     EMBEDDING_SERVICE_API_KEY: str = ""
 

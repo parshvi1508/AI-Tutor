@@ -12,6 +12,7 @@ from src.tutor.grounding import (
     check_grounding,
     check_prompt_injection,
     extract_citations,
+    normalize_page_references,
     strip_ungrounded_citations,
 )
 from src.tutor.prompt import RESPONSE_RESERVE, build_prompt
@@ -89,6 +90,7 @@ def finalize_response(response_text: str, chunks: list[RetrievalResult], tokens_
     if check_prompt_injection(response_text):
         response_text = GENERIC_REJECTION
 
+    response_text = normalize_page_references(response_text)
     grounding = check_grounding(response_text, chunks)
 
     if grounding.has_ungrounded_citations:
@@ -174,7 +176,7 @@ def _parse_structured_response(text: str) -> dict:
 
     if explanation_match:
         lines = explanation_match.group(1).strip().splitlines()
-        sections["explanation"] = [ln.lstrip("- •*").strip() for ln in lines if ln.strip()]
+        sections["explanation"] = [re.sub(r"^\s*[-•*]\s+", "", ln).strip() for ln in lines if ln.strip()]
 
     if example_match:
         sections["example"] = example_match.group(1).strip() or None
