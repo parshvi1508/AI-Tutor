@@ -50,30 +50,44 @@ async def _get_applied_migrations(pool: asyncpg.Pool) -> set[str]:
     return {row["version"] for row in rows}
 
 
-async def run_migrations(pool: asyncpg.Pool) -> None:
-    await _ensure_migrations_table(pool)
-    applied = await _get_applied_migrations(pool)
+_MIGRATION_LOCK_KEY = 0x61695F7475746F72  # arbitrary fixed int, "ai_tutor"-ish
 
-    migration_files = sorted(MIGRATIONS_DIR.glob("*.sql"))
-    for mf in migration_files:
-        version = mf.stem
-        if version in applied:
-            continue
-        logger.info("Applying migration: %s", version)
-        sql = mf.read_text(encoding="utf-8")
-        async with pool.acquire() as conn, conn.transaction():
-            await conn.execute(sql)
-            await conn.execute(
-                "INSERT INTO schema_migrations (version) VALUES ($1)",
-                version,
-            )
-        logger.info("Migration applied: %s", version)
+
+async def run_migrations(pool: asyncpg.Pool) -> None:
+    # A Postgres advisory lock serializes migrations across concurrent
+    # gunicorn workers/instances starting at once; without it, two workers
+    # racing _get_applied_migrations can both decide a migration is unapplied
+    # and both try to run it.
+    async with pool.acquire() as conn:
+        await conn.execute("SELECT pg_advisory_lock($1)", _MIGRATION_LOCK_KEY)
+        try:
+            await _ensure_migrations_table(pool)
+            applied = await _get_applied_migrations(pool)
+
+            migration_files = sorted(MIGRATIONS_DIR.glob("*.sql"))
+            for mf in migration_files:
+                version = mf.stem
+                if version in applied:
+                    continue
+                logger.info("Applying migration: %s", version)
+                sql = mf.read_text(encoding="utf-8")
+                async with pool.acquire() as mconn, mconn.transaction():
+                    await mconn.execute(sql)
+                    await mconn.execute(
+                        "INSERT INTO schema_migrations (version) VALUES ($1)",
+                        version,
+                    )
+                logger.info("Migration applied: %s", version)
+        finally:
+            await conn.execute("SELECT pg_advisory_unlock($1)", _MIGRATION_LOCK_KEY)
 
 
 async def reset_stale_processing(pool: asyncpg.Pool) -> list[dict]:
     """Reset documents stuck in 'processing' state (crash recovery per ADR-005).
 
-    Returns list of reset document records for requeue.
+    Only resets the row; the caller is responsible for actually requeuing the
+    work (see recover_pending_documents), since this function has no access
+    to the original PDF.
     """
     rows = await pool.fetch("""
         UPDATE documents SET processing_status = 'pending'
@@ -83,3 +97,38 @@ async def reset_stale_processing(pool: asyncpg.Pool) -> list[dict]:
     if rows:
         logger.warning("Reset %d stale processing documents to pending", len(rows))
     return [{"document_id": r["document_id"], "filename": r["filename"]} for r in rows]
+
+
+async def recover_pending_documents(pool: asyncpg.Pool) -> list[dict]:
+    """Find documents left in 'pending' at startup (freshly reset by
+    reset_stale_processing, or never scheduled before a crash) and return the
+    ones whose preserved PDF still exists on disk, so the caller can
+    re-schedule processing. Any pending document whose PDF is gone is marked
+    'failed' here instead of being silently abandoned forever."""
+    from pathlib import Path
+
+    from src.config import settings
+
+    rows = await pool.fetch("""
+        SELECT document_id, filename FROM documents
+        WHERE processing_status = 'pending'
+        ORDER BY upload_timestamp ASC
+    """)
+
+    recoverable: list[dict] = []
+    for row in rows:
+        pdf_path = Path(settings.PDF_STORAGE_DIR) / f"{row['document_id']}.pdf"
+        if pdf_path.is_file():
+            recoverable.append({"document_id": row["document_id"], "pdf_path": pdf_path})
+        else:
+            await pool.execute(
+                """
+                UPDATE documents SET processing_status = 'failed',
+                       error_message = 'Original PDF unavailable after restart; please re-upload'
+                WHERE document_id = $1
+                """,
+                row["document_id"],
+            )
+    if recoverable:
+        logger.warning("Recovering %d pending documents from disk", len(recoverable))
+    return recoverable

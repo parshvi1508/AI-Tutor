@@ -5,7 +5,7 @@ export function CitationChip({ citation, onClick }: { citation: Citation; onClic
     <button
       onClick={onClick}
       title={citation.relevant_text}
-      className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-600 transition hover:bg-indigo-100"
+      className="inline-flex items-center gap-1 rounded-full border border-lavender/30 bg-lavender/10 px-2.5 py-1 text-xs font-medium text-ink/70 transition hover:bg-lavender/20"
     >
       Page {citation.page_numbers.join(', ')}
     </button>

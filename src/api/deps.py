@@ -14,8 +14,11 @@ from src.indexing.embedder import Embedder
 from src.voice.stt import SpeechToText
 from src.voice.tts import TextToSpeech
 
-process_pool = ProcessPoolExecutor(max_workers=2)
-thread_pool = ThreadPoolExecutor(max_workers=4)
+# Sized for a single-gunicorn-worker, small-instance deployment: one OCR
+# subprocess at a time, since each Surya load is several hundred MB and a
+# second concurrent one is what pushes a 512MB-class instance into OOM.
+process_pool = ProcessPoolExecutor(max_workers=1)
+thread_pool = ThreadPoolExecutor(max_workers=2)
 
 logger = logging.getLogger(__name__)
 
@@ -196,15 +199,24 @@ async def process_document(document_id: UUID, file_path: Path, pool: asyncpg.Poo
         )
         valid, errors = validate_document(doc_model)
         if not valid:
-            logger.warning("Validation issues for doc %s: %s", document_id, errors)
-
-        await store_pages_and_blocks(pool, document_id, pages)
+            raise ValueError(f"Document validation failed: {'; '.join(errors)}")
 
         from src.models.document import ContentBlock
 
         all_blocks: list[ContentBlock] = []
         for page in pages:
             all_blocks.extend(page.content_blocks)
+
+        if not all_blocks:
+            # OCR (Surya unavailable, per-page timeout, or a genuinely blank/
+            # 0-page PDF) can leave every page textless. Finishing as
+            # 'completed' here would hand the student a textbook with
+            # nothing retrievable and no sign anything went wrong — fail loud
+            # instead (spec AI_TUTOR_CONSTRAINTS #10: disclose insufficient
+            # evidence rather than fabricate).
+            raise ValueError("No extractable text found in document (OCR produced no usable content)")
+
+        await store_pages_and_blocks(pool, document_id, pages)
 
         from src.indexing.chunker import chunk_document
         from src.indexing.indexer import index_chunks

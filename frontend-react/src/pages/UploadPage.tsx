@@ -41,9 +41,12 @@ export function UploadPage() {
 
   useEffect(() => {
     if (stage !== 'processing' || !docId) return
+    const MAX_CONSECUTIVE_FAILURES = 5
+    let consecutiveFailures = 0
     const interval = setInterval(async () => {
       try {
         const status = await api.documentStatus(docId)
+        consecutiveFailures = 0
         if (status.status === 'completed') {
           setStage('completed')
           clearInterval(interval)
@@ -52,7 +55,18 @@ export function UploadPage() {
           setStage('failed')
           clearInterval(interval)
         }
-      } catch { /* ignore polling errors */ }
+      } catch (err) {
+        consecutiveFailures += 1
+        if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+          setError(
+            err instanceof Error
+              ? `Lost connection while checking status: ${err.message}`
+              : 'Lost connection while checking status',
+          )
+          setStage('failed')
+          clearInterval(interval)
+        }
+      }
     }, 2000)
     return () => clearInterval(interval)
   }, [stage, docId])
@@ -60,8 +74,8 @@ export function UploadPage() {
   const stageIndex = STAGES.indexOf(stage as typeof STAGES[number])
 
   return (
-    <div className="mx-auto max-w-xl p-6">
-      <h1 className="mb-6 text-xl font-bold text-slate-800">Upload Textbook</h1>
+    <div className="mx-auto max-w-xl p-6 font-jakarta">
+      <h1 className="mb-6 font-display text-2xl italic text-ink">Upload Textbook</h1>
 
       {stage === 'idle' && (
         <>
@@ -72,15 +86,15 @@ export function UploadPage() {
             onClick={() => inputRef.current?.click()}
             className={`cursor-pointer rounded-xl border-2 border-dashed p-12 text-center transition ${
               dragActive
-                ? 'border-indigo-500 bg-indigo-50'
-                : 'border-slate-300 hover:border-indigo-400 hover:bg-slate-50'
+                ? 'border-lavender bg-lavender/10'
+                : 'border-ink/15 hover:border-lavender/60 hover:bg-ink/[0.02]'
             }`}
           >
-            <FileUp className="mx-auto h-10 w-10 text-slate-400" />
-            <p className="mt-3 text-sm font-medium text-slate-600">
+            <FileUp className="mx-auto h-10 w-10 text-ink/30" />
+            <p className="mt-3 text-sm font-medium text-ink/70">
               Drag & drop a PDF here, or click to browse
             </p>
-            <p className="mt-1 text-xs text-slate-400">Max 100MB</p>
+            <p className="mt-1 text-xs text-ink/40">Max 100MB</p>
             <input
               ref={inputRef}
               type="file"
@@ -94,17 +108,17 @@ export function UploadPage() {
           </div>
 
           {file && (
-            <div className="mt-4 flex items-center justify-between rounded-lg border border-slate-200 bg-white p-3">
+            <div className="mt-4 flex items-center justify-between rounded-lg border border-ink/10 bg-white p-3">
               <div className="flex items-center gap-2">
-                <Upload className="h-4 w-4 text-indigo-500" />
-                <span className="text-sm font-medium text-slate-700">{file.name}</span>
-                <span className="text-xs text-slate-400">
+                <Upload className="h-4 w-4 text-lavender" />
+                <span className="text-sm font-medium text-ink">{file.name}</span>
+                <span className="text-xs text-ink/40">
                   ({(file.size / 1024 / 1024).toFixed(1)} MB)
                 </span>
               </div>
               <button
                 onClick={handleUpload}
-                className="rounded-lg bg-indigo-500 px-4 py-1.5 text-sm font-medium text-white hover:bg-indigo-600"
+                className="rounded-lg bg-ink px-4 py-1.5 text-sm font-medium text-ivory hover:bg-ink/90"
               >
                 Upload
               </button>
@@ -114,8 +128,8 @@ export function UploadPage() {
       )}
 
       {(stage === 'uploading' || stage === 'processing' || stage === 'completed') && (
-        <div className="rounded-xl border border-slate-200 bg-white p-6">
-          <p className="mb-4 text-sm font-medium text-slate-700">{file?.name}</p>
+        <div className="rounded-xl border border-ink/10 bg-white p-6">
+          <p className="mb-4 text-sm font-medium text-ink">{file?.name}</p>
 
           <div className="space-y-3">
             {STAGES.map((s, i) => {
@@ -124,13 +138,13 @@ export function UploadPage() {
               return (
                 <div key={s} className="flex items-center gap-3">
                   {isDone ? (
-                    <CheckCircle className="h-5 w-5 text-green-500" />
+                    <CheckCircle className="h-5 w-5 text-lavender" />
                   ) : isActive ? (
-                    <Loader2 className="h-5 w-5 animate-spin text-indigo-500" />
+                    <Loader2 className="h-5 w-5 animate-spin text-lavender" />
                   ) : (
-                    <div className="h-5 w-5 rounded-full border-2 border-slate-200" />
+                    <div className="h-5 w-5 rounded-full border-2 border-ink/10" />
                   )}
-                  <span className={`text-sm capitalize ${isActive ? 'font-medium text-indigo-600' : isDone ? 'text-green-600' : 'text-slate-400'}`}>
+                  <span className={`text-sm capitalize ${isActive ? 'font-medium text-ink' : isDone ? 'text-ink/60' : 'text-ink/30'}`}>
                     {s === 'processing' ? 'OCR & Chunking' : s}
                   </span>
                 </div>
@@ -139,9 +153,9 @@ export function UploadPage() {
           </div>
 
           {/* Progress bar */}
-          <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-100">
+          <div className="mt-4 h-2 overflow-hidden rounded-full bg-ink/5">
             <div
-              className="h-full rounded-full bg-indigo-500 transition-all duration-500"
+              className="h-full rounded-full bg-lavender transition-all duration-500"
               style={{ width: `${stage === 'completed' ? 100 : stage === 'processing' ? 60 : 30}%` }}
             />
           </div>
@@ -149,7 +163,7 @@ export function UploadPage() {
           {stage === 'completed' && docId && (
             <button
               onClick={() => navigate(`/chat/${docId}`)}
-              className="mt-4 w-full rounded-lg bg-indigo-500 py-2 text-sm font-medium text-white hover:bg-indigo-600"
+              className="mt-4 w-full rounded-lg bg-ink py-2 text-sm font-medium text-ivory hover:bg-ink/90"
             >
               Start chatting
             </button>
@@ -158,12 +172,12 @@ export function UploadPage() {
       )}
 
       {stage === 'failed' && (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-center">
-          <XCircle className="mx-auto h-10 w-10 text-red-400" />
-          <p className="mt-2 text-sm font-medium text-red-600">{error}</p>
+        <div className="rounded-xl border border-peach/40 bg-peach/10 p-6 text-center">
+          <XCircle className="mx-auto h-10 w-10 text-peach" />
+          <p className="mt-2 text-sm font-medium text-ink">{error}</p>
           <button
             onClick={() => { setStage('idle'); setFile(null); setError('') }}
-            className="mt-3 rounded-lg bg-red-500 px-4 py-1.5 text-sm font-medium text-white hover:bg-red-600"
+            className="mt-3 rounded-lg bg-ink px-4 py-1.5 text-sm font-medium text-ivory hover:bg-ink/90"
           >
             Try again
           </button>
@@ -171,7 +185,7 @@ export function UploadPage() {
       )}
 
       {error && stage === 'idle' && (
-        <p className="mt-3 text-center text-sm text-red-500">{error}</p>
+        <p className="mt-3 text-center text-sm text-peach">{error}</p>
       )}
     </div>
   )

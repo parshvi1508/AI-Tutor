@@ -20,22 +20,22 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-lg p-6">
-      <h1 className="mb-6 text-xl font-bold text-slate-800">Settings</h1>
+    <div className="mx-auto max-w-lg p-6 font-jakarta">
+      <h1 className="mb-6 font-display text-2xl italic text-ink">Settings</h1>
 
-      <div className="space-y-6 rounded-xl border border-slate-200 bg-white p-6">
+      <div className="space-y-6 rounded-xl border border-ink/10 bg-white p-6">
         {/* Profile */}
         <section>
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-400">Profile</h2>
-          <div className="rounded-lg bg-slate-50 px-4 py-3">
-            <p className="text-sm font-medium text-slate-700">{user?.email}</p>
-            <p className="text-xs capitalize text-slate-400">{user?.role} account</p>
+          <h2 className="mb-3 font-editorial text-xs uppercase tracking-[0.2em] text-ink/40">Profile</h2>
+          <div className="rounded-lg bg-ivory px-4 py-3">
+            <p className="text-sm font-medium text-ink">{user?.email}</p>
+            <p className="text-xs capitalize text-ink/40">{user?.role} account</p>
           </div>
         </section>
 
         {/* Learning Level */}
         <section>
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-400">Learning Level</h2>
+          <h2 className="mb-3 font-editorial text-xs uppercase tracking-[0.2em] text-ink/40">Learning Level</h2>
           <div className="flex gap-2">
             {LEVELS.map(l => (
               <button
@@ -43,8 +43,8 @@ export function SettingsPage() {
                 onClick={() => setLevel(l)}
                 className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium capitalize transition ${
                   level === l
-                    ? 'bg-indigo-500 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    ? 'bg-ink text-ivory'
+                    : 'bg-ivory text-ink/60 hover:bg-lavender/15'
                 }`}
               >
                 {l}
@@ -55,15 +55,15 @@ export function SettingsPage() {
 
         {/* Voice Preferences */}
         <section>
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-400">Voice</h2>
+          <h2 className="mb-3 font-editorial text-xs uppercase tracking-[0.2em] text-ink/40">Voice</h2>
           <div className="space-y-3">
             <label className="flex items-center justify-between">
-              <span className="text-sm text-slate-700">Enable voice responses</span>
+              <span className="text-sm text-ink/70">Enable voice responses</span>
               <button
                 role="switch"
                 aria-checked={voiceEnabled}
                 onClick={() => setVoiceEnabled(!voiceEnabled)}
-                className={`relative h-6 w-11 rounded-full transition ${voiceEnabled ? 'bg-indigo-500' : 'bg-slate-300'}`}
+                className={`relative h-6 w-11 rounded-full transition ${voiceEnabled ? 'bg-lavender' : 'bg-ink/15'}`}
               >
                 <span
                   className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition ${voiceEnabled ? 'translate-x-5' : ''}`}
@@ -73,7 +73,7 @@ export function SettingsPage() {
 
             {voiceEnabled && (
               <div>
-                <label className="mb-1 block text-sm text-slate-700">
+                <label className="mb-1 block text-sm text-ink/70">
                   Speed: {voiceSpeed}x
                 </label>
                 <input
@@ -83,7 +83,7 @@ export function SettingsPage() {
                   step="0.25"
                   value={voiceSpeed}
                   onChange={e => setVoiceSpeed(Number(e.target.value))}
-                  className="w-full accent-indigo-500"
+                  className="w-full accent-lavender"
                 />
               </div>
             )}
@@ -92,7 +92,7 @@ export function SettingsPage() {
 
         <button
           onClick={handleSave}
-          className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-500 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-indigo-600"
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-sm font-medium text-ivory transition hover:bg-ink/90"
         >
           <Save className="h-4 w-4" />
           {saved ? 'Saved!' : 'Save preferences'}

@@ -1,14 +1,14 @@
-import { BookOpen, FileText, Loader2, MessageSquare } from 'lucide-react'
+import { FileText, Loader2, MessageSquare } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { api } from '../lib/api'
 import type { Document } from '../lib/types'
 
 const STATUS_BADGE: Record<string, { color: string; label: string }> = {
-  completed: { color: 'bg-green-100 text-green-700', label: 'Ready' },
-  processing: { color: 'bg-yellow-100 text-yellow-700', label: 'Processing' },
-  pending: { color: 'bg-slate-100 text-slate-500', label: 'Pending' },
-  failed: { color: 'bg-red-100 text-red-700', label: 'Failed' },
+  completed: { color: 'bg-mint/60 text-ink', label: 'Ready' },
+  processing: { color: 'bg-lavender/30 text-ink', label: 'Processing' },
+  pending: { color: 'bg-ivory/20 text-ivory/60', label: 'Pending' },
+  failed: { color: 'bg-peach/40 text-ink', label: 'Failed' },
 }
 
 export function Sidebar() {
@@ -25,24 +25,24 @@ export function Sidebar() {
   }, [location.pathname])
 
   return (
-    <aside className="flex w-64 flex-col border-r border-slate-200 bg-white">
-      <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-3">
-        <BookOpen className="h-5 w-5 text-indigo-500" />
-        <h2 className="text-sm font-semibold text-slate-700">Textbooks</h2>
+    <aside className="relative z-10 flex w-64 flex-col border-r border-ivory/10 bg-ink/70 backdrop-blur-md">
+      <div className="flex items-center gap-2 border-b border-ivory/10 px-4 py-3">
+        <img src="/assets/logo.png" alt="" className="h-5 w-5 object-contain" />
+        <h2 className="font-editorial text-xs uppercase tracking-[0.2em] text-ivory/70">Textbooks</h2>
       </div>
 
       <nav className="flex-1 overflow-y-auto p-2">
         {loading ? (
           <div className="flex items-center justify-center py-8">
-            <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
+            <Loader2 className="h-5 w-5 animate-spin text-ivory/40" />
           </div>
         ) : docs.length === 0 ? (
           <div className="px-3 py-8 text-center">
-            <FileText className="mx-auto h-8 w-8 text-slate-300" />
-            <p className="mt-2 text-sm text-slate-400">No textbooks yet</p>
+            <FileText className="mx-auto h-8 w-8 text-ivory/20" />
+            <p className="mt-2 text-sm text-ivory/40">No textbooks yet</p>
             <Link
               to="/upload"
-              className="mt-2 inline-block text-sm font-medium text-indigo-500 hover:text-indigo-600"
+              className="mt-2 inline-block text-sm font-medium text-lavender hover:text-peach"
             >
               Upload one
             </Link>
@@ -59,10 +59,10 @@ export function Sidebar() {
                     to={isChatReady ? `/chat/${doc.document_id}` : '#'}
                     className={`flex items-start gap-2 rounded-lg px-3 py-2 text-sm transition ${
                       isActive
-                        ? 'bg-indigo-50 text-indigo-700'
+                        ? 'bg-lavender/20 text-lavender'
                         : isChatReady
-                          ? 'text-slate-700 hover:bg-slate-50'
-                          : 'cursor-default text-slate-400'
+                          ? 'text-ivory/80 hover:bg-ivory/10'
+                          : 'cursor-default text-ivory/30'
                     }`}
                   >
                     {isChatReady ? (

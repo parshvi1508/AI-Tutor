@@ -42,8 +42,8 @@ export function VoiceButton({ onTranscript }: { onTranscript: (text: string) => 
 
   if (transcribing) {
     return (
-      <button disabled className="rounded-full bg-slate-100 p-2.5">
-        <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
+      <button disabled className="rounded-full bg-ivory p-2.5">
+        <Loader2 className="h-5 w-5 animate-spin text-ink/40" />
       </button>
     )
   }
@@ -54,13 +54,13 @@ export function VoiceButton({ onTranscript }: { onTranscript: (text: string) => 
       onClick={recording ? stopRecording : startRecording}
       className={`relative rounded-full p-2.5 transition ${
         recording
-          ? 'bg-red-500 text-white'
-          : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+          ? 'bg-peach text-ink'
+          : 'bg-ivory text-ink/60 hover:bg-lavender/15'
       }`}
       title={recording ? 'Stop recording' : 'Record voice question'}
     >
       {recording && (
-        <span className="absolute inset-0 animate-ping rounded-full bg-red-400 opacity-75" />
+        <span className="absolute inset-0 animate-ping rounded-full bg-peach/60 opacity-75" />
       )}
       {recording ? <Square className="relative h-5 w-5" /> : <Mic className="relative h-5 w-5" />}
     </button>

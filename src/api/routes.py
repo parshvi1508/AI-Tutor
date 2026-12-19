@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import shutil
 import tempfile
 from pathlib import Path
 from uuid import UUID
@@ -31,7 +32,13 @@ from src.api.middleware import (
 )
 from src.auth.dependencies import require_auth
 from src.config import settings
-from src.db import create_pool, create_replica_pool, reset_stale_processing, run_migrations
+from src.db import (
+    create_pool,
+    create_replica_pool,
+    recover_pending_documents,
+    reset_stale_processing,
+    run_migrations,
+)
 from src.models.query import QueryRequest
 from src.models.voice import TTSRequest
 from src.voice.fallback import voice_response
@@ -64,6 +71,11 @@ async def startup():
     await reset_stale_processing(state.pool)
     state.replica_pool = await create_replica_pool()
     state.redis = aioredis.from_url(settings.REDIS_URL)
+
+    to_recover = await recover_pending_documents(state.pool)
+    for item in to_recover:
+        asyncio.create_task(_process_with_timeout(item["document_id"], item["pdf_path"], state.pool))
+
     logger.info("Application started")
 
 
@@ -188,10 +200,41 @@ async def auth_me(request: Request):
 
 @v1.get("/health")
 async def health():
-    components = {}
-    components["database"] = "connected" if state.pool else "unavailable"
-    components["redis"] = "connected" if state.redis else "unavailable"
+    """Liveness/readiness probe for the hosting platform. Deliberately cheap:
+    only checks the two dependencies needed to serve a request. Must never
+    load STT/TTS/LLM models — those are heavy, can download on first call, and
+    a probe hit every few seconds must not be what triggers that (see
+    /v1/health/deep for model diagnostics)."""
+    components: dict[str, str] = {}
 
+    try:
+        if state.pool is None:
+            raise RuntimeError("pool not initialized")
+        await state.pool.fetchval("SELECT 1")
+        components["database"] = "connected"
+    except Exception:
+        components["database"] = "unavailable"
+
+    try:
+        if state.redis is None:
+            raise RuntimeError("redis not initialized")
+        await state.redis.ping()
+        components["redis"] = "connected"
+    except Exception:
+        components["redis"] = "unavailable"
+
+    healthy = components["database"] == "connected" and components["redis"] == "connected"
+    return JSONResponse(
+        {"status": "healthy" if healthy else "unhealthy", "version": "1.0.0", "components": components},
+        status_code=200 if healthy else 503,
+    )
+
+
+@v1.get("/health/deep")
+async def health_deep():
+    """Diagnostic endpoint for AI model/provider availability. Not used as the
+    platform health check: loading STT/TTS here is intentional and can be slow
+    or trigger a model download on first call."""
     loop = asyncio.get_running_loop()
     stt = get_stt()
     tts = get_tts()
@@ -199,8 +242,6 @@ async def health():
         loop.run_in_executor(thread_pool, lambda: stt.available),
         loop.run_in_executor(thread_pool, lambda: tts.available),
     )
-    components["stt"] = "loaded" if stt_available else "unavailable"
-    components["tts"] = "loaded" if tts_available else "unavailable"
 
     llm_status = "reachable"
     try:
@@ -208,11 +249,12 @@ async def health():
         await asyncio.wait_for(client.models.list(), timeout=5)
     except Exception:
         llm_status = "unreachable"
-    components["llm"] = llm_status
 
-    status = "healthy" if components["database"] == "connected" and components["redis"] == "connected" else "unhealthy"
-    code = 200 if status == "healthy" else 503
-    return JSONResponse({"status": status, "version": "1.0.0", "components": components}, status_code=code)
+    return {
+        "stt": "loaded" if stt_available else "unavailable",
+        "tts": "loaded" if tts_available else "unavailable",
+        "llm": llm_status,
+    }
 
 
 # ── Documents ────────────────────────────────────────────
@@ -299,12 +341,21 @@ async def upload_document(
         owner_id,
     )
 
+    # Persist to durable storage *before* scheduling processing, not only on
+    # success/failure cleanup: a background task killed mid-run (OOM, deploy
+    # restart) must still leave the PDF on disk so startup recovery can find
+    # it and reschedule it, instead of leaving the document stuck forever.
+    storage_dir = Path(settings.PDF_STORAGE_DIR)
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    pdf_path = storage_dir / f"{document_id}.pdf"
+    shutil.move(str(tmp_path), str(pdf_path))
+
     if settings.PROCESS_DOCUMENT_INLINE:
         # Test/dev shortcut: await inline so tests see the final status
         # synchronously, no background task in flight after the request returns.
-        await _process_with_timeout(document_id, tmp_path, pool)
+        await _process_with_timeout(document_id, pdf_path, pool)
     else:
-        background_tasks.add_task(_process_with_timeout, document_id, tmp_path, pool)
+        background_tasks.add_task(_process_with_timeout, document_id, pdf_path, pool)
 
     return {
         "document_id": str(document_id),

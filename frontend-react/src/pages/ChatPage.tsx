@@ -142,13 +142,13 @@ export function ChatPage() {
   }
 
   return (
-    <div className="mx-auto flex h-full max-w-3xl flex-col">
+    <div className="mx-auto flex h-full max-w-3xl flex-col font-jakarta">
       {/* Messages */}
       <div className="flex-1 space-y-4 overflow-y-auto p-6">
         {messages.length === 0 && (
-          <div className="flex h-full items-center justify-center text-center text-slate-400">
+          <div className="flex h-full items-center justify-center text-center text-ink/40">
             <div>
-              <p className="text-sm">Ask a question about this textbook to get started.</p>
+              <p className="font-display text-base italic">Ask a question about this textbook to get started.</p>
             </div>
           </div>
         )}
@@ -160,18 +160,18 @@ export function ChatPage() {
 
       {/* Transcript correction */}
       {pendingTranscript !== null && (
-        <div className="mx-6 mb-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
-          <p className="mb-2 text-xs font-medium text-amber-700">Review your question before sending:</p>
+        <div className="mx-6 mb-2 rounded-lg border border-peach/40 bg-peach/10 p-3">
+          <p className="mb-2 font-editorial text-[11px] uppercase tracking-wider text-peach">Review your question before sending:</p>
           <textarea
             value={pendingTranscript}
             onChange={e => setPendingTranscript(e.target.value)}
-            className="w-full rounded-md border border-amber-200 bg-white p-2 text-sm outline-none focus:ring-2 focus:ring-amber-300"
+            className="w-full rounded-md border border-peach/30 bg-white p-2 text-sm outline-none focus:ring-2 focus:ring-peach/30"
             rows={2}
           />
           <div className="mt-2 flex justify-end gap-2">
             <button
               onClick={() => setPendingTranscript(null)}
-              className="rounded-md px-3 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100"
+              className="rounded-md px-3 py-1 text-xs font-medium text-ink/50 hover:bg-ink/5"
             >
               Cancel
             </button>
@@ -181,7 +181,7 @@ export function ChatPage() {
                 setPendingTranscript(null)
                 sendQuery(q)
               }}
-              className="rounded-md bg-amber-500 px-3 py-1 text-xs font-medium text-white hover:bg-amber-600"
+              className="rounded-md bg-ink px-3 py-1 text-xs font-medium text-ivory hover:bg-ink/90"
             >
               Send
             </button>
@@ -190,19 +190,19 @@ export function ChatPage() {
       )}
 
       {/* Input bar */}
-      <form onSubmit={handleSubmit} className="flex items-center gap-2 border-t border-slate-200 bg-white p-4">
+      <form onSubmit={handleSubmit} className="flex items-center gap-2 border-t border-ink/10 bg-white p-4">
         <VoiceButton onTranscript={text => setPendingTranscript(text)} />
         <input
           value={input}
           onChange={e => setInput(e.target.value)}
           placeholder="Ask a question about this textbook..."
           disabled={sending}
-          className="flex-1 rounded-full border border-slate-300 px-4 py-2.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:bg-slate-50"
+          className="flex-1 rounded-full border border-ink/15 px-4 py-2.5 text-sm outline-none focus:border-lavender focus:ring-2 focus:ring-lavender/30 disabled:bg-ivory"
         />
         <button
           type="submit"
           disabled={sending || !input.trim()}
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-indigo-500 text-white transition hover:bg-indigo-600 disabled:opacity-40"
+          className="flex h-10 w-10 items-center justify-center rounded-full bg-ink text-ivory transition hover:bg-ink/90 disabled:opacity-40"
         >
           <Send className="h-4 w-4" />
         </button>

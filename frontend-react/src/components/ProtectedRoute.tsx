@@ -7,8 +7,8 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
   if (loading) {
     return (
-      <div className="flex h-screen items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-indigo-500" />
+      <div className="flex h-screen items-center justify-center bg-ink">
+        <Loader2 className="h-8 w-8 animate-spin text-lavender" />
       </div>
     )
   }

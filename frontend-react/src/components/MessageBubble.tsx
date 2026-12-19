@@ -26,7 +26,7 @@ export function MessageBubble({
   if (isUser) {
     return (
       <div className="flex justify-end">
-        <div className="max-w-[75%] rounded-2xl rounded-br-sm bg-indigo-500 px-4 py-2.5 text-sm text-white">
+        <div className="max-w-[75%] rounded-2xl rounded-br-sm bg-ink px-4 py-2.5 text-sm text-ivory">
           {message.text}
         </div>
       </div>
@@ -35,20 +35,20 @@ export function MessageBubble({
 
   return (
     <div className="flex justify-start">
-      <div className="max-w-[80%] rounded-2xl rounded-bl-sm border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 shadow-sm">
+      <div className="max-w-[80%] rounded-2xl rounded-bl-sm border border-ink/10 bg-white px-4 py-3 text-sm text-ink shadow-sm">
         {/* Answer */}
         <p className="whitespace-pre-wrap leading-relaxed">
           {message.text}
           {message.streaming && (
-            <Loader2 className="ml-1 inline h-3.5 w-3.5 animate-spin text-indigo-400" />
+            <Loader2 className="ml-1 inline h-3.5 w-3.5 animate-spin text-lavender" />
           )}
         </p>
 
         {/* Explanation bullets */}
         {message.explanation && message.explanation.length > 0 && (
-          <div className="mt-3 space-y-1.5 border-l-2 border-indigo-200 pl-3">
+          <div className="mt-3 space-y-1.5 border-l-2 border-lavender/30 pl-3">
             {message.explanation.map((point, i) => (
-              <p key={i} className="text-sm text-slate-600">
+              <p key={i} className="text-sm text-ink/70">
                 {point}
               </p>
             ))}
@@ -57,7 +57,7 @@ export function MessageBubble({
 
         {/* Example */}
         {message.example && (
-          <div className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          <div className="mt-3 rounded-lg bg-peach/15 px-3 py-2 text-sm text-ink">
             <span className="font-semibold">Example: </span>
             {message.example}
           </div>
@@ -74,7 +74,7 @@ export function MessageBubble({
 
         {/* Grounding warning */}
         {message.groundingStatus === 'insufficient' && (
-          <p className="mt-2 text-xs italic text-amber-600">
+          <p className="mt-2 text-xs italic text-peach">
             This answer may be incomplete based on available textbook content.
           </p>
         )}
@@ -83,7 +83,7 @@ export function MessageBubble({
         {message.followUp && (
           <button
             onClick={() => onFollowUpClick?.(message.followUp!)}
-            className="mt-3 block text-left text-sm italic text-indigo-500 hover:text-indigo-600 hover:underline"
+            className="mt-3 block text-left text-sm italic text-lavender hover:text-ink hover:underline"
           >
             {message.followUp}
           </button>
