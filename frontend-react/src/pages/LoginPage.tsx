@@ -98,9 +98,9 @@ export function LoginPage() {
 
       {/* ── Content: hero copy kept to a narrow column on the left, panel on the right — both float over the full video, nothing boxes it in ── */}
       <div className="relative z-10 flex min-h-screen w-full flex-col justify-between gap-10 px-5 py-8 sm:px-8 sm:py-10 lg:flex-row lg:items-center lg:justify-between lg:gap-6 lg:px-16 lg:py-0">
-        <div className="flex max-w-md flex-col gap-4 lg:max-w-sm">
+        <div className="flex max-w-md flex-col gap-4 lg:max-w-sm lg:-translate-y-16">
           <div className="flex items-center gap-2">
-            <img src="/assets/logo.png" alt="ELYRA" className="h-7 w-7 object-contain" />
+            <img src="/assets/logo.png" alt="ELYRA" className="h-7 w-7 rounded-full object-cover" />
             <span
               className="anim-label font-editorial text-[11px] uppercase tracking-[0.3em] text-lavender"
               style={{ animationDelay: '0.1s', animationFillMode: 'both' }}
@@ -154,8 +154,8 @@ export function LoginPage() {
           style={{ animationDelay: '0.5s', animationFillMode: 'both' }}
         >
           <div className="mb-6 flex items-center gap-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-ink">
-              <img src="/assets/logo.png" alt="" className="h-5 w-5 object-contain" />
+            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-ink">
+              <img src="/assets/logo.png" alt="" className="h-6 w-6 rounded-full object-cover" />
             </div>
             <span className="font-display text-xl tracking-tight text-ink">ELYRA</span>
           </div>

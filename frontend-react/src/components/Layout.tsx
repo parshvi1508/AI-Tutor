@@ -29,7 +29,7 @@ export function Layout() {
         {/* Header */}
         <header className="flex h-14 items-center justify-between border-b border-ivory/10 bg-ink/70 px-6 backdrop-blur-md">
           <div className="flex items-center gap-2">
-            <img src="/assets/logo.png" alt="" className="h-5 w-5 object-contain" />
+            <img src="/assets/logo.png" alt="" className="h-7 w-7 rounded-full bg-ivory object-cover" />
             <span className="font-display text-lg tracking-tight text-ivory">ELYRA</span>
           </div>
 

@@ -18,16 +18,31 @@ export function Sidebar() {
   const { documentId } = useParams()
 
   useEffect(() => {
-    api.listDocuments()
-      .then(res => setDocs(res.documents))
-      .catch(() => {})
-      .finally(() => setLoading(false))
+    let cancelled = false
+    async function load() {
+      try {
+        const res = await api.listDocuments()
+        if (!cancelled) setDocs(res.documents)
+      } catch {
+        /* keep last known list; dashboard surfaces the error */
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+    load()
+    const hasActive = docs.some(d => d.status === 'processing' || d.status === 'pending')
+    const id = hasActive ? setInterval(load, 4000) : undefined
+    return () => {
+      cancelled = true
+      if (id) clearInterval(id)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname])
 
   return (
     <aside className="relative z-10 flex w-64 flex-col border-r border-ivory/10 bg-ink/70 backdrop-blur-md">
       <div className="flex items-center gap-2 border-b border-ivory/10 px-4 py-3">
-        <img src="/assets/logo.png" alt="" className="h-5 w-5 object-contain" />
+        <img src="/assets/logo.png" alt="" className="h-7 w-7 rounded-full bg-ivory object-cover" />
         <h2 className="font-editorial text-xs uppercase tracking-[0.2em] text-ivory/70">Textbooks</h2>
       </div>
 

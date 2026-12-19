@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { type ChatMessage, MessageBubble } from '../components/MessageBubble'
 import { VoiceButton } from '../components/VoiceButton'
+import { BASE } from '../lib/api'
 import type { Citation } from '../lib/types'
 
 function sessionKeyFor(docId: string) {
@@ -59,7 +60,7 @@ export function ChatPage() {
         try { return JSON.parse(raw).access_token } catch { return null }
       })()
 
-      const res = await fetch('/v1/query/stream', {
+      const res = await fetch(`${BASE}/v1/query/stream`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

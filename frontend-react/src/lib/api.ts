@@ -1,4 +1,4 @@
-const BASE = import.meta.env.VITE_API_URL ?? ''
+export const BASE = import.meta.env.VITE_API_URL ?? ''
 
 function getToken(): string | null {
   const raw = localStorage.getItem('auth')
@@ -24,8 +24,9 @@ async function request<T>(
   }
 
   const res = await fetch(`${BASE}${path}`, { ...opts, headers })
+  const isAuthEndpoint = path.startsWith('/v1/auth/login') || path.startsWith('/v1/auth/register')
 
-  if (res.status === 401) {
+  if (res.status === 401 && !isAuthEndpoint) {
     localStorage.removeItem('auth')
     window.location.href = '/login'
     throw new Error('Unauthorized')

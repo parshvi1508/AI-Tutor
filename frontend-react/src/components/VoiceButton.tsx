@@ -1,22 +1,44 @@
 import { Loader2, Mic, Square } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
+
+const MAX_RECORDING_MS = 120_000
+const MIME_CANDIDATES = ['audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4']
+
+function pickMimeType(): string | undefined {
+  return MIME_CANDIDATES.find(t => MediaRecorder.isTypeSupported(t))
+}
 
 export function VoiceButton({ onTranscript }: { onTranscript: (text: string) => void }) {
   const [recording, setRecording] = useState(false)
   const [transcribing, setTranscribing] = useState(false)
   const mediaRecorder = useRef<MediaRecorder | null>(null)
   const chunks = useRef<Blob[]>([])
+  const maxTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      // Unmounting mid-recording (e.g. navigating away) must not leave the mic live.
+      if (maxTimer.current) clearTimeout(maxTimer.current)
+      const recorder = mediaRecorder.current
+      if (recorder && recorder.state !== 'inactive') {
+        recorder.stream.getTracks().forEach(t => t.stop())
+        recorder.stop()
+      }
+    }
+  }, [])
 
   async function startRecording() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       chunks.current = []
-      const recorder = new MediaRecorder(stream)
+      const mimeType = pickMimeType()
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
       recorder.ondataavailable = e => chunks.current.push(e.data)
       recorder.onstop = async () => {
         stream.getTracks().forEach(t => t.stop())
-        const blob = new Blob(chunks.current, { type: 'audio/webm' })
+        if (maxTimer.current) clearTimeout(maxTimer.current)
+        const blob = new Blob(chunks.current, { type: mimeType || 'audio/webm' })
         setTranscribing(true)
         try {
           const result = await api.transcribe(blob)
@@ -30,6 +52,7 @@ export function VoiceButton({ onTranscript }: { onTranscript: (text: string) => 
       recorder.start()
       mediaRecorder.current = recorder
       setRecording(true)
+      maxTimer.current = setTimeout(() => stopRecording(), MAX_RECORDING_MS)
     } catch {
       alert('Microphone access denied or unavailable')
     }
@@ -37,6 +60,7 @@ export function VoiceButton({ onTranscript }: { onTranscript: (text: string) => 
 
   function stopRecording() {
     mediaRecorder.current?.stop()
+    if (maxTimer.current) clearTimeout(maxTimer.current)
     setRecording(false)
   }
 

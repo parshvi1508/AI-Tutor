@@ -28,7 +28,7 @@ EXPOSE 8000
 CMD ["gunicorn", \
      "-w", "1", \
      "-k", "uvicorn.workers.UvicornWorker", \
-     "--timeout", "120", \
+     "--timeout", "600", \
      "--graceful-timeout", "30", \
      "--bind", "0.0.0.0:8000", \
      "src.api.routes:app"]

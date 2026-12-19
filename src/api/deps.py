@@ -108,6 +108,11 @@ async def store_pages_and_blocks(
     pages: list,
 ) -> None:
     async with pool.acquire() as conn, conn.transaction():
+        # Reprocessing (e.g. after a worker was killed mid-pipeline and the
+        # job was recovered) must not crash on rows a prior attempt already
+        # committed here, so clear any existing rows for this document first.
+        await conn.execute("DELETE FROM content_blocks WHERE document_id = $1", document_id)
+        await conn.execute("DELETE FROM pages WHERE document_id = $1", document_id)
         for page in pages:
             page_id = await conn.fetchval(
                 """

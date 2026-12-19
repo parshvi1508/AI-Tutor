@@ -14,20 +14,47 @@ const STATUS_STYLES: Record<string, string> = {
 export function DashboardPage() {
   const [docs, setDocs] = useState<Document[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
   const navigate = useNavigate()
 
+  async function refresh() {
+    try {
+      const res = await api.listDocuments()
+      setDocs(res.documents)
+      setError('')
+    } catch {
+      setError('Could not load your textbooks. Check your connection and retry.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
   useEffect(() => {
-    api.listDocuments()
-      .then(res => setDocs(res.documents))
-      .catch(() => {})
-      .finally(() => setLoading(false))
+    refresh()
   }, [])
 
+  // Keep processing/pending docs fresh without stacking overlapping requests.
+  useEffect(() => {
+    const hasActive = docs.some(d => d.status === 'processing' || d.status === 'pending')
+    if (!hasActive) return
+    let cancelled = false
+    const id = setInterval(() => {
+      if (!cancelled) refresh()
+    }, 4000)
+    return () => {
+      cancelled = true
+      clearInterval(id)
+    }
+  }, [docs])
+
   async function handleDelete(id: string) {
+    if (!window.confirm('Delete this textbook? This cannot be undone.')) return
     try {
       await api.deleteDocument(id)
       setDocs(prev => prev.filter(d => d.document_id !== id))
-    } catch { /* ignore */ }
+    } catch {
+      setError('Delete failed. Try again.')
+    }
   }
 
   if (loading) {
@@ -42,6 +69,7 @@ export function DashboardPage() {
     <div className="mx-auto max-w-4xl p-6 font-jakarta">
       <div className="mb-6 flex items-center justify-between">
         <h1 className="font-display text-2xl italic text-ink">Your Textbooks</h1>
+        {error && <p className="text-sm text-peach">{error}</p>}
         <Link
           to="/upload"
           className="flex items-center gap-1.5 rounded-lg bg-ink px-4 py-2 text-sm font-medium text-ivory transition hover:bg-ink/90"
