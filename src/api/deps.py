@@ -196,27 +196,29 @@ async def store_pages_and_blocks(
                 )
 
 
-def _enrich_tables_and_equations(pages: list, file_path: Path) -> list:
-    """Best-effort structured table extraction (camelot) and equation LaTeX
-    extraction (pix2tex), run in the thread pool since both do blocking I/O/CPU
-    work. Runs in-process rather than the process pool so it can reuse the
-    lazily-loaded pix2tex model across pages within a document."""
-    from src.models.document import BlockType
-    from src.ocr.equations import enrich_equations_sync
-    from src.ocr.tables import extract_tables_sync
+async def _run_ocr_remote(document_id: UUID, file_path: Path) -> list:
+    """Delegates the whole OCR/structuring/table+equation pipeline to the
+    standalone ocr_service (see OCR_SERVICE_URL), which carries the heavy
+    Surya/camelot/pix2tex memory footprint so this process doesn't have to."""
+    import httpx
 
-    pages = enrich_equations_sync(pages, file_path)
+    from src.models.document import Page
 
-    for page in pages:
-        table_blocks = [b for b in page.content_blocks if b.block_type == BlockType.TABLE]
-        if not table_blocks:
-            continue
-        markdown_tables = extract_tables_sync(file_path, page.page_number)
-        for block, markdown in zip(table_blocks, markdown_tables, strict=False):
-            idx = page.content_blocks.index(block)
-            page.content_blocks[idx] = block.model_copy(update={"content": markdown})
+    headers = {}
+    if settings.OCR_SERVICE_API_KEY:
+        headers["Authorization"] = f"Bearer {settings.OCR_SERVICE_API_KEY}"
 
-    return pages
+    async with httpx.AsyncClient(timeout=settings.DOCUMENT_PROCESSING_TIMEOUT_SECONDS) as client:
+        with open(file_path, "rb") as f:
+            response = await client.post(
+                f"{settings.OCR_SERVICE_URL.rstrip('/')}/v1/extract",
+                files={"file": (file_path.name, f, "application/pdf")},
+                data={"document_id": str(document_id)},
+                headers=headers,
+            )
+        response.raise_for_status()
+        body = response.json()
+        return [Page.model_validate(p) for p in body["pages"]]
 
 
 async def process_document(document_id: UUID, file_path: Path, pool: asyncpg.Pool) -> None:
@@ -228,14 +230,18 @@ async def process_document(document_id: UUID, file_path: Path, pool: asyncpg.Poo
     complete_document/fail_document around this call.
     """
     try:
-        from src.ocr.extractor import extract_pdf
-        from src.ocr.structurer import structure_pages
+        if settings.OCR_SERVICE_URL:
+            pages = await _run_ocr_remote(document_id, file_path)
+        else:
+            from src.ocr.extractor import extract_pdf
+            from src.ocr.pipeline import enrich_tables_and_equations
+            from src.ocr.structurer import structure_pages
 
-        raw_pages = await extract_pdf(file_path, document_id)
-        pages = await structure_pages(raw_pages, document_id)
+            raw_pages = await extract_pdf(file_path, document_id)
+            pages = await structure_pages(raw_pages, document_id)
 
-        loop = asyncio.get_running_loop()
-        pages = await loop.run_in_executor(thread_pool, _enrich_tables_and_equations, pages, file_path)
+            loop = asyncio.get_running_loop()
+            pages = await loop.run_in_executor(thread_pool, enrich_tables_and_equations, pages, file_path)
 
         await pool.execute(
             "UPDATE documents SET total_pages = $1 WHERE document_id = $2",

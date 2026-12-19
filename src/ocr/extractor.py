@@ -1,4 +1,5 @@
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from pathlib import Path
@@ -7,13 +8,18 @@ from uuid import UUID
 import fitz
 import numpy as np
 
-from src.config import settings
 from src.models.document import BoundingBox, OcrEngine, RawPage
 
 logger = logging.getLogger(__name__)
 
-MAX_FILE_SIZE = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
-MAX_PAGES = settings.MAX_PDF_PAGES
+# Read directly from the environment, not src.config.settings: this module is
+# also imported standalone by ocr_service/app.py, which has none of the main
+# app's DATABASE_URL/REDIS_URL/LLM_API_KEY/JWT_SECRET configured (nor should
+# it need to be).
+MAX_UPLOAD_SIZE_MB = int(os.environ.get("MAX_UPLOAD_SIZE_MB", "100"))
+MAX_FILE_SIZE = MAX_UPLOAD_SIZE_MB * 1024 * 1024
+MAX_PAGES = int(os.environ.get("MAX_PDF_PAGES", "500"))
+OCR_TIMEOUT_SECONDS = int(os.environ.get("OCR_TIMEOUT_SECONDS", "300"))
 
 
 def _page_has_text_layer(page: fitz.Page) -> bool:
@@ -137,11 +143,11 @@ def _extract_surya_page_with_timeout(page: fitz.Page, page_num: int) -> RawPage:
     executor = ThreadPoolExecutor(max_workers=1)
     future = executor.submit(_extract_surya_page, page, page_num)
     try:
-        return future.result(timeout=settings.OCR_TIMEOUT_SECONDS)
+        return future.result(timeout=OCR_TIMEOUT_SECONDS)
     except FutureTimeoutError:
         logger.error(
             "OCR timed out after %ds on page %d; marking unreadable and continuing",
-            settings.OCR_TIMEOUT_SECONDS,
+            OCR_TIMEOUT_SECONDS,
             page_num,
         )
         return RawPage(
@@ -158,7 +164,7 @@ def _extract_surya_page_with_timeout(page: fitz.Page, page_num: int) -> RawPage:
 def extract_pdf_sync(file_path: Path, document_id: UUID) -> list[RawPage]:
     file_size = file_path.stat().st_size
     if file_size > MAX_FILE_SIZE:
-        raise ValueError(f"File exceeds {settings.MAX_UPLOAD_SIZE_MB}MB limit")
+        raise ValueError(f"File exceeds {MAX_UPLOAD_SIZE_MB}MB limit")
 
     doc = fitz.open(str(file_path))
     try:
@@ -195,7 +201,10 @@ def extract_pdf_sync(file_path: Path, document_id: UUID) -> list[RawPage]:
 
 
 async def extract_pdf(file_path: Path, document_id: UUID) -> list[RawPage]:
+    # Lazy import: only the main app's local (non-split) OCR path needs
+    # src.config/src.api.deps, which ocr_service does not have configured.
     from src.api.deps import process_pool
+    from src.config import settings
 
     return await process_pool.run(
         extract_pdf_sync,

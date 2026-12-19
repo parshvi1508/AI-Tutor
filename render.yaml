@@ -37,3 +37,36 @@ services:
         sync: false
       - key: CORS_ORIGINS
         value: https://elyra.parshvi.tech
+      # Delegates OCR/structuring/table+equation extraction to the separate
+      # ocr-service below, so Surya/camelot/pix2tex's memory footprint isn't
+      # loaded into this instance. Leave both unset to run OCR in this
+      # process instead (src/api/deps.py: process_document falls back to the
+      # local path whenever OCR_SERVICE_URL is empty).
+      #
+      # Render doesn't let one service's env var reference another's internal
+      # URL by name in this file, so set this manually once aitutor-ocr-service
+      # exists: its onrender.com internal address, e.g.
+      # http://aitutor-ocr-service:10000 (see Render's dashboard -> that
+      # service -> internal address; internal traffic between services in
+      # the same region is plain HTTP, not HTTPS).
+      - key: OCR_SERVICE_URL
+        sync: false
+      - key: OCR_SERVICE_API_KEY
+        sync: false
+
+  - type: web
+    name: aitutor-ocr-service
+    runtime: docker
+    dockerfilePath: ./ocr_service/Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: OCR_SERVICE_API_KEY
+        sync: false
+      - key: MAX_UPLOAD_SIZE_MB
+        value: "100"
+      - key: MAX_PDF_PAGES
+        value: "500"
+      - key: OCR_TIMEOUT_SECONDS
+        value: "300"
+      - key: DOCUMENT_PROCESSING_TIMEOUT_SECONDS
+        value: "3600"

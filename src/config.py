@@ -67,5 +67,12 @@ class Settings(BaseSettings):
 
     DATABASE_URL_REPLICA: str = ""
 
+    # When set, OCR/structuring/table+equation enrichment (the memory-heavy
+    # part of the pipeline: Surya, camelot, pix2tex) is delegated to the
+    # standalone service in ocr_service/ instead of running in this process.
+    # Empty means run locally, as before the split.
+    OCR_SERVICE_URL: str = ""
+    OCR_SERVICE_API_KEY: str = ""
+
 
 settings = Settings()  # type: ignore[call-arg]
