@@ -17,7 +17,8 @@ def create_access_token(user_id: UUID, role: str) -> str:
         "type": TOKEN_TYPE_ACCESS,
         "exp": expire,
     }
-    return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+    token: str = jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+    return token
 
 
 def create_refresh_token(user_id: UUID) -> str:
@@ -27,11 +28,13 @@ def create_refresh_token(user_id: UUID) -> str:
         "type": TOKEN_TYPE_REFRESH,
         "exp": expire,
     }
-    return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+    token: str = jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+    return token
 
 
 def decode_token(token: str) -> dict:
     try:
-        return jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
+        payload: dict = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
+        return payload
     except JWTError as err:
         raise ValueError("Invalid or expired token") from err

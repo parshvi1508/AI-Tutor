@@ -92,7 +92,7 @@ def check_prompt_injection(response: str) -> bool:
 
 
 def strip_ungrounded_citations(response: str, invalid_pages: set[int]) -> str:
-    def _replace(match: re.Match) -> str:
+    def _replace(match: re.Match[str]) -> str:
         page_num = int(match.group(1))
         if page_num in invalid_pages:
             return ""

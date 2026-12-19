@@ -21,6 +21,7 @@ from src.api.deps import (
     get_tts,
     process_document,
     state,
+    thread_pool,
 )
 from src.api.middleware import (
     ErrorHandlerMiddleware,
@@ -191,11 +192,15 @@ async def health():
     components["database"] = "connected" if state.pool else "unavailable"
     components["redis"] = "connected" if state.redis else "unavailable"
 
+    loop = asyncio.get_running_loop()
     stt = get_stt()
-    components["stt"] = "loaded" if stt.available else "unavailable"
-
     tts = get_tts()
-    components["tts"] = "loaded" if tts.available else "unavailable"
+    stt_available, tts_available = await asyncio.gather(
+        loop.run_in_executor(thread_pool, lambda: stt.available),
+        loop.run_in_executor(thread_pool, lambda: tts.available),
+    )
+    components["stt"] = "loaded" if stt_available else "unavailable"
+    components["tts"] = "loaded" if tts_available else "unavailable"
 
     llm_status = "reachable"
     try:

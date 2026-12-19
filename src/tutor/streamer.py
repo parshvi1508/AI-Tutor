@@ -3,9 +3,10 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletionMessageParam
 
 from src.config import settings
 from src.tutor.grounding import extract_citations
@@ -47,7 +48,7 @@ async def stream_response(
     try:
         stream = await llm_client.chat.completions.create(
             model=settings.LLM_MODEL,
-            messages=messages,
+            messages=cast(list[ChatCompletionMessageParam], messages),
             max_tokens=RESPONSE_RESERVE,
             temperature=0.3,
             stream=True,

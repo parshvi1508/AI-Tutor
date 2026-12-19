@@ -2,6 +2,7 @@ import io
 import logging
 import re
 import struct
+from typing import Any
 
 from src.models.voice import TTSResult
 
@@ -26,7 +27,7 @@ class TextToSpeech:
         voices_path: str | None = None,
     ):
         self._voice = voice
-        self._model = None
+        self._model: Any = None
         self._model_path = model_path
         self._voices_path = voices_path
 
