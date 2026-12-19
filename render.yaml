@@ -53,6 +53,23 @@ services:
         sync: false
       - key: OCR_SERVICE_API_KEY
         sync: false
+      # Delegates e5-base-v2 inference (~438MB of weights) to the separate
+      # embedding-service below, so this instance's own memory stays well
+      # under its limit alongside the cross-encoder and Whisper models it
+      # still loads locally. Leave both unset to embed in this process
+      # instead (src/indexing/embedder.py falls back to the local path
+      # whenever EMBEDDING_SERVICE_URL is empty).
+      #
+      # Render doesn't let one service's env var reference another's internal
+      # URL by name in this file, so set this manually once
+      # aitutor-embedding-service exists: its onrender.com internal address,
+      # e.g. http://aitutor-embedding-service:10000 (see Render's dashboard ->
+      # that service -> internal address; internal traffic between services
+      # in the same region is plain HTTP, not HTTPS).
+      - key: EMBEDDING_SERVICE_URL
+        sync: false
+      - key: EMBEDDING_SERVICE_API_KEY
+        sync: false
 
   - type: web
     name: aitutor-ocr-service
@@ -70,3 +87,14 @@ services:
         value: "300"
       - key: DOCUMENT_PROCESSING_TIMEOUT_SECONDS
         value: "3600"
+
+  - type: web
+    name: aitutor-embedding-service
+    runtime: docker
+    dockerfilePath: ./embedding_service/Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: EMBEDDING_SERVICE_API_KEY
+        sync: false
+      - key: EMBEDDING_MODEL
+        value: intfloat/e5-base-v2

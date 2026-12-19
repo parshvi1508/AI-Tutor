@@ -118,8 +118,19 @@ async def test_synthesize_empty_text(app_client):
 
 
 @pytest.mark.asyncio
-async def test_synthesize_tts_unavailable(app_client):
+async def test_synthesize_requires_auth(app_client):
     resp = await app_client.post("/v1/voice/synthesize", json={"text": "Hello world"})
+    assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_synthesize_tts_unavailable(app_client):
+    headers = await _auth_headers(app_client, "synthesize_unavailable@example.com")
+    resp = await app_client.post(
+        "/v1/voice/synthesize",
+        json={"text": "Hello world"},
+        headers=headers,
+    )
     assert resp.status_code == 200
     data = resp.json()
     assert data["text"] == "Hello world"

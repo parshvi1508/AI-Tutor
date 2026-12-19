@@ -56,6 +56,12 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str = "intfloat/e5-base-v2"
     EMBEDDING_DIM: int = 768
 
+    # When set, embedding inference (Embedder) is delegated to the standalone
+    # embedding_service/ instead of loading the e5-base-v2 weights (~438MB)
+    # in this process. Empty means embed locally, as before the split.
+    EMBEDDING_SERVICE_URL: str = ""
+    EMBEDDING_SERVICE_API_KEY: str = ""
+
     HYDE_ENABLED: bool = True
     HYDE_MAX_QUERY_TOKENS: int = 10
     MULTI_HOP_TOKEN_BUDGET: int = 5000

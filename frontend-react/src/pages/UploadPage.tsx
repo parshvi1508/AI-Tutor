@@ -6,16 +6,46 @@ import { api } from '../lib/api'
 type UploadStage = 'idle' | 'uploading' | 'processing' | 'completed' | 'failed'
 
 const STAGES = ['uploading', 'processing', 'completed'] as const
+const RESUME_KEY = 'upload_in_progress'
+
+function saveResumeState(docId: string, filename: string) {
+  localStorage.setItem(RESUME_KEY, JSON.stringify({ docId, filename }))
+}
+function clearResumeState() {
+  localStorage.removeItem(RESUME_KEY)
+}
+function readResumeState(): { docId: string; filename: string } | null {
+  const raw = localStorage.getItem(RESUME_KEY)
+  if (!raw) return null
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return null
+  }
+}
 
 export function UploadPage() {
   const [file, setFile] = useState<File | null>(null)
   const [stage, setStage] = useState<UploadStage>('idle')
   const [docId, setDocId] = useState<string | null>(null)
+  const [resumedFilename, setResumedFilename] = useState<string | null>(null)
+  const [uploadFraction, setUploadFraction] = useState(0)
   const [error, setError] = useState('')
   const [dragActive, setDragActive] = useState(false)
   const [lowConfidencePages, setLowConfidencePages] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const navigate = useNavigate()
+
+  // A page reload mid-processing shouldn't lose track of an upload that's
+  // still running server-side (spec: progress must survive a refresh).
+  useEffect(() => {
+    const resumed = readResumeState()
+    if (resumed) {
+      setDocId(resumed.docId)
+      setResumedFilename(resumed.filename)
+      setStage('processing')
+    }
+  }, [])
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault()
@@ -29,10 +59,12 @@ export function UploadPage() {
     if (!file) return
     setError('')
     setStage('uploading')
+    setUploadFraction(0)
 
     try {
-      const res = await api.uploadDocument(file)
+      const res = await api.uploadDocumentWithProgress(file, setUploadFraction)
       setDocId(res.document_id)
+      saveResumeState(res.document_id, file.name)
       setStage('processing')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed')
@@ -64,11 +96,13 @@ export function UploadPage() {
         if (status.status === 'completed') {
           setLowConfidencePages(status.low_confidence_pages || 0)
           setStage('completed')
+          clearResumeState()
           return
         }
         if (status.status === 'failed') {
           setError(status.error_message || 'Processing failed')
           setStage('failed')
+          clearResumeState()
           return
         }
       } catch (err) {
