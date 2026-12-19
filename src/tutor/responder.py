@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletionMessageParam
 
 from src.config import settings
 from src.models.query import QueryResponse, RetrievalScore, TokenUsage
@@ -43,7 +44,7 @@ async def generate_response(
         with tracer.start_as_current_span("llm.generate_response"):
             completion = await llm_client.chat.completions.create(
                 model=settings.LLM_MODEL,
-                messages=messages,
+                messages=cast(list[ChatCompletionMessageParam], messages),
                 max_tokens=RESPONSE_RESERVE,
                 temperature=0.3,
                 timeout=LLM_TIMEOUT,
@@ -58,7 +59,7 @@ async def generate_response(
         try:
             completion = await llm_client.chat.completions.create(
                 model=settings.LLM_MODEL,
-                messages=messages,
+                messages=cast(list[ChatCompletionMessageParam], messages),
                 max_tokens=RESPONSE_RESERVE,
                 temperature=0.5,
                 timeout=LLM_TIMEOUT,
@@ -122,7 +123,7 @@ async def generate_response(
 def _parse_structured_response(text: str) -> dict:
     import re
 
-    sections = {
+    sections: dict[str, str | list[str] | None] = {
         "answer": "",
         "explanation": [],
         "example": None,

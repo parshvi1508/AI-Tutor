@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 import structlog
 
@@ -32,6 +33,7 @@ def setup_logging() -> None:
         structlog.processors.format_exc_info,
     ]
 
+    renderer: Any
     if level <= logging.DEBUG:
         renderer = structlog.dev.ConsoleRenderer()
     else:

@@ -46,7 +46,8 @@ def _get_overlap_text(text: str, num_tokens: int) -> str:
     tokens = _encoder.encode(text)
     if len(tokens) <= num_tokens:
         return text
-    return _encoder.decode(tokens[-num_tokens:])
+    decoded: str = _encoder.decode(tokens[-num_tokens:])
+    return decoded
 
 
 def _should_not_split_from_context(block: ContentBlock) -> bool:

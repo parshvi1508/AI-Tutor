@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 
 import numpy as np
 
@@ -17,7 +18,7 @@ class Embedder:
     def __init__(self, model_name: str | None = None, dim: int | None = None):
         self._model_name = model_name or settings.EMBEDDING_MODEL
         self._dim = dim or settings.EMBEDDING_DIM
-        self._model = None
+        self._model: Any = None
         self._is_e5 = _is_e5_model(self._model_name)
 
     @property

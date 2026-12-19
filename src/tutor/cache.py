@@ -26,7 +26,8 @@ async def get_cached_response(
         data = await redis_client.get(key)
         if data:
             logger.debug("Cache hit for query: %s", key)
-            return json.loads(data)
+            result: dict = json.loads(data)
+            return result
     except Exception:
         logger.warning("Cache read failed", exc_info=True)
     return None

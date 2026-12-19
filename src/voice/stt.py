@@ -1,5 +1,6 @@
 import logging
 from pathlib import Path
+from typing import Any
 
 from src.config import settings
 from src.models.voice import Segment, STTResult
@@ -15,7 +16,7 @@ TRANSCRIBE_TIMEOUT = 60
 class SpeechToText:
     def __init__(self, model_size: str | None = None):
         self._model_size = model_size or settings.WHISPER_MODEL
-        self._model = None
+        self._model: Any = None
 
     def _load_model(self) -> None:
         if self._model is not None:
@@ -53,11 +54,12 @@ class SpeechToText:
             raise ValueError(f"Audio file exceeds 25MB limit ({file_size / 1024 / 1024:.1f}MB)")
 
     def _transcribe_sync(self, audio_path: Path) -> tuple:
-        return self._model.transcribe(
+        result: tuple = self._model.transcribe(
             str(audio_path),
             beam_size=5,
             vad_filter=True,
         )
+        return result
 
     async def transcribe(self, audio_path: Path) -> STTResult:
         self._validate_audio(audio_path)

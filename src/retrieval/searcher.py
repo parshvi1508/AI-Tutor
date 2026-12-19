@@ -21,6 +21,8 @@ from src.retrieval.reranker import reciprocal_rank_fusion
 if TYPE_CHECKING:
     from openai import AsyncOpenAI
 
+    from src.retrieval.reranker import CrossEncoderReranker
+
 logger = logging.getLogger(__name__)
 
 MAX_QUERY_TOKENS = 200
@@ -119,7 +121,7 @@ async def hybrid_search(
     embedder: Embedder,
     top_k: int = 10,
     token_budget: int = 3000,
-    cross_encoder: object | None = None,
+    cross_encoder: CrossEncoderReranker | None = None,
     query_embedding_override: list[float] | None = None,
 ) -> list[RetrievalResult]:
     normalized = _normalize_query(query)
@@ -187,7 +189,7 @@ async def retrieve_for_query(
     embedder: Embedder,
     llm_client: AsyncOpenAI | None = None,
     top_k: int = 10,
-    cross_encoder: object | None = None,
+    cross_encoder: CrossEncoderReranker | None = None,
 ) -> list[RetrievalResult]:
     """Retrieval entrypoint that adds HyDE query expansion and multi-hop splitting
     on top of plain hybrid_search, per spec sections 4.2 and 4.3."""
