@@ -63,3 +63,14 @@ async def app_client(db_pool, redis_client):
 
     state.pool = None
     state.redis = None
+    if state.llm_client is not None:
+        # state.llm_client is a process-global singleton (src/api/deps.py's
+        # get_llm_client), fine in production where one event loop runs for
+        # the process lifetime. pytest-asyncio gives each test its own event
+        # loop, and AsyncOpenAI's httpx transport binds asyncio primitives to
+        # whichever loop was active at construction — leaving it cached would
+        # make the next test reuse a client bound to an already-closed loop
+        # ("RuntimeError: Event loop is closed" deep inside httpx's connection
+        # pool cleanup). Close and clear it so each test builds its own.
+        await state.llm_client.close()
+        state.llm_client = None

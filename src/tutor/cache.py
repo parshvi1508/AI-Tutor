@@ -41,6 +41,6 @@ async def set_cached_response(
 ) -> None:
     key = _cache_key(document_id, query)
     try:
-        await redis_client.setex(key, CACHE_TTL, json.dumps(response))
+        await redis_client.setex(key, CACHE_TTL, json.dumps(response, default=str))
     except Exception:
         logger.warning("Cache write failed", exc_info=True)
