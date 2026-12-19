@@ -27,8 +27,14 @@ async def _auth_headers(app_client, email: str) -> dict[str, str]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.timeout(240)
 async def test_full_pipeline(app_client):
-    """Upload PDF, wait for processing, query, verify structured response, citations."""
+    """Upload PDF, wait for processing, query, verify structured response, citations.
+
+    Generous timeout: this test makes several sequential LLM round-trips against
+    a small CPU-bound CI model (see .github/workflows/ci.yml), on top of the
+    document-processing poll loop (MAX_WAIT=120s below).
+    """
     assert TEST_PDF.exists(), f"Test PDF not found: {TEST_PDF}"
     headers = await _auth_headers(app_client, "e2e_full_pipeline@test.com")
 
