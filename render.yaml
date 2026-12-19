@@ -19,34 +19,9 @@ services:
         value: intfloat/e5-base-v2
       - key: EMBEDDING_DIM
         value: "768"
-      - key: CELERY_EAGER
+      - key: PROCESS_DOCUMENT_INLINE
         value: "false"
       - key: JWT_SECRET
         sync: false
       - key: CORS_ORIGINS
         value: https://elyra.parshvi.tech
-
-  - type: worker
-    name: aitutor-worker
-    runtime: docker
-    dockerfilePath: ./Dockerfile
-    dockerCommand: celery -A src.worker worker --loglevel=info --concurrency=2
-    envVars:
-      - key: DATABASE_URL
-        sync: false
-      - key: REDIS_URL
-        sync: false
-      - key: LLM_API_KEY
-        sync: false
-      - key: LLM_BASE_URL
-        value: https://api.groq.com/openai/v1
-      - key: LLM_MODEL
-        value: llama-3.3-70b-versatile
-      - key: EMBEDDING_MODEL
-        value: intfloat/e5-base-v2
-      - key: EMBEDDING_DIM
-        value: "768"
-      - key: CELERY_EAGER
-        value: "false"
-      - key: JWT_SECRET
-        sync: false

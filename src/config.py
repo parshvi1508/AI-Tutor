@@ -46,8 +46,7 @@ class Settings(BaseSettings):
     OTEL_EXPORTER_OTLP_ENDPOINT: str = ""
     OTEL_SERVICE_NAME: str = "ai-tutor"
 
-    CELERY_EAGER: bool = False
-    CELERY_TASK_MAX_RETRIES: int = 3
+    PROCESS_DOCUMENT_INLINE: bool = False
 
     DATABASE_URL_REPLICA: str = ""
 

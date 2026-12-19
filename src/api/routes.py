@@ -6,7 +6,7 @@ from uuid import UUID
 
 import asyncpg
 import redis.asyncio as aioredis
-from fastapi import APIRouter, FastAPI, File, Form, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, FastAPI, File, Form, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from prometheus_fastapi_instrumentator import Instrumentator
@@ -218,9 +218,24 @@ async def health():
 # ── Documents ────────────────────────────────────────────
 
 
+async def _process_with_timeout(document_id: UUID, tmp_path: Path, pool: asyncpg.Pool) -> None:
+    try:
+        await asyncio.wait_for(
+            process_document(document_id, tmp_path, pool),
+            timeout=settings.DOCUMENT_PROCESSING_TIMEOUT_SECONDS,
+        )
+    except TimeoutError:
+        await pool.execute(
+            "UPDATE documents SET processing_status = 'failed', error_message = $1 WHERE document_id = $2",
+            f"Processing exceeded {settings.DOCUMENT_PROCESSING_TIMEOUT_SECONDS}s timeout",
+            document_id,
+        )
+
+
 @v1.post("/documents/upload", status_code=202)
 async def upload_document(
     request: Request,
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
 ):
     pool = await _get_pool_or_503()
@@ -284,27 +299,12 @@ async def upload_document(
         owner_id,
     )
 
-    if settings.CELERY_EAGER:
-        # Test/dev shortcut: run inline on this event loop instead of enqueuing,
-        # since a sync Celery task calling asyncio.run() cannot nest inside the
-        # already-running loop that is handling this request. Celery's own
-        # soft_time_limit (src/worker.py) doesn't apply on this path, so cap it
-        # here too instead of letting a stuck document hang the request forever.
-        try:
-            await asyncio.wait_for(
-                process_document(document_id, tmp_path, pool),
-                timeout=settings.DOCUMENT_PROCESSING_TIMEOUT_SECONDS,
-            )
-        except TimeoutError:
-            await pool.execute(
-                "UPDATE documents SET processing_status = 'failed', error_message = $1 WHERE document_id = $2",
-                f"Processing exceeded {settings.DOCUMENT_PROCESSING_TIMEOUT_SECONDS}s timeout",
-                document_id,
-            )
+    if settings.PROCESS_DOCUMENT_INLINE:
+        # Test/dev shortcut: await inline so tests see the final status
+        # synchronously, no background task in flight after the request returns.
+        await _process_with_timeout(document_id, tmp_path, pool)
     else:
-        from src.worker import process_document_task
-
-        process_document_task.delay(str(document_id), str(tmp_path))
+        background_tasks.add_task(_process_with_timeout, document_id, tmp_path, pool)
 
     return {
         "document_id": str(document_id),
