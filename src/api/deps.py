@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 class AppState:
     pool: asyncpg.Pool | None = None
+    replica_pool: asyncpg.Pool | None = None
     redis: aioredis.Redis | None = None
     llm_client: AsyncOpenAI | None = None
     embedder: Embedder | None = None
@@ -37,6 +38,14 @@ async def get_pool() -> asyncpg.Pool:
     if state.pool is None:
         raise RuntimeError("Database pool not initialized")
     return state.pool
+
+
+async def get_read_pool() -> asyncpg.Pool:
+    """Read-only query path: use the replica pool when configured (spec 7.3),
+    otherwise fall back to the primary pool."""
+    if state.replica_pool is not None:
+        return state.replica_pool
+    return await get_pool()
 
 
 async def get_redis() -> aioredis.Redis:
@@ -129,6 +138,29 @@ async def store_pages_and_blocks(
                 )
 
 
+def _enrich_tables_and_equations(pages: list, file_path: Path) -> list:
+    """Best-effort structured table extraction (camelot) and equation LaTeX
+    extraction (pix2tex), run in the thread pool since both do blocking I/O/CPU
+    work. Runs in-process rather than the process pool so it can reuse the
+    lazily-loaded pix2tex model across pages within a document."""
+    from src.models.document import BlockType
+    from src.ocr.equations import enrich_equations_sync
+    from src.ocr.tables import extract_tables_sync
+
+    pages = enrich_equations_sync(pages, file_path)
+
+    for page in pages:
+        table_blocks = [b for b in page.content_blocks if b.block_type == BlockType.TABLE]
+        if not table_blocks:
+            continue
+        markdown_tables = extract_tables_sync(file_path, page.page_number)
+        for block, markdown in zip(table_blocks, markdown_tables, strict=False):
+            idx = page.content_blocks.index(block)
+            page.content_blocks[idx] = block.model_copy(update={"content": markdown})
+
+    return pages
+
+
 async def process_document(document_id: UUID, file_path: Path, pool: asyncpg.Pool) -> None:
     try:
         await pool.execute(
@@ -141,6 +173,9 @@ async def process_document(document_id: UUID, file_path: Path, pool: asyncpg.Poo
 
         raw_pages = await extract_pdf(file_path, document_id)
         pages = await structure_pages(raw_pages, document_id)
+
+        loop = asyncio.get_running_loop()
+        pages = await loop.run_in_executor(thread_pool, _enrich_tables_and_equations, pages, file_path)
 
         await pool.execute(
             "UPDATE documents SET total_pages = $1 WHERE document_id = $2",

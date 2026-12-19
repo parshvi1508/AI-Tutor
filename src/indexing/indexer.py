@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 INSERT_BATCH_SIZE = 100
 
 
-async def _ensure_ivfflat_index(conn: asyncpg.Connection) -> None:
+async def _ensure_vector_index(conn: asyncpg.Connection) -> None:
     exists = await conn.fetchval("SELECT 1 FROM pg_indexes WHERE indexname = 'idx_chunks_embedding'")
     if exists:
         return
@@ -57,7 +57,7 @@ async def index_chunks(chunks: list[Chunk], pool: asyncpg.Pool) -> int:
                 )
                 inserted += 1
 
-        await _ensure_ivfflat_index(conn)
+        await _ensure_vector_index(conn)
 
     logger.info("Indexed %d chunks for document %s", inserted, document_id)
     return inserted

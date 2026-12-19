@@ -1,12 +1,25 @@
+from __future__ import annotations
+
 import logging
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import asyncpg
 
+from src.config import settings
 from src.indexing.embedder import Embedder
 from src.retrieval.budget import enforce_token_budget
+from src.retrieval.query_expansion import (
+    generate_hyde_passage,
+    is_multi_hop,
+    is_vague_query,
+    split_subqueries,
+)
 from src.retrieval.reranker import reciprocal_rank_fusion
+
+if TYPE_CHECKING:
+    from openai import AsyncOpenAI
 
 logger = logging.getLogger(__name__)
 
@@ -107,45 +120,113 @@ async def hybrid_search(
     top_k: int = 10,
     token_budget: int = 3000,
     cross_encoder: object | None = None,
+    query_embedding_override: list[float] | None = None,
 ) -> list[RetrievalResult]:
     normalized = _normalize_query(query)
 
     import tiktoken
 
     enc = tiktoken.get_encoding("cl100k_base")
-    tokens = enc.encode(normalized)
-    truncated_for_embed = enc.decode(tokens[:MAX_QUERY_TOKENS])
 
     import asyncio
 
     from src.api.deps import thread_pool
 
     loop = asyncio.get_running_loop()
-    query_embedding = await loop.run_in_executor(
-        thread_pool,
-        embedder.embed_query_sync,
-        truncated_for_embed,
-    )
 
-    semantic_results, keyword_results = await asyncio.gather(
-        _semantic_search(query_embedding, document_id, pool),
-        _keyword_search(normalized, document_id, pool),
-    )
+    from src.observability.tracing import get_tracer
 
-    fused = reciprocal_rank_fusion(semantic_results, keyword_results)
+    tracer = get_tracer()
 
-    if cross_encoder is not None:
-        top_candidates = fused[:20]
-        fused = await loop.run_in_executor(
-            thread_pool,
-            cross_encoder.rerank_sync,
-            query,
-            top_candidates,
-            top_k,
-        )
+    if query_embedding_override is not None:
+        query_embedding = query_embedding_override
     else:
-        fused = fused[:top_k]
+        tokens = enc.encode(normalized)
+        truncated_for_embed = enc.decode(tokens[:MAX_QUERY_TOKENS])
+        with tracer.start_as_current_span("embedding.encode_query"):
+            query_embedding = await loop.run_in_executor(
+                thread_pool,
+                embedder.embed_query_sync,
+                truncated_for_embed,
+            )
+
+    with tracer.start_as_current_span("retrieval.hybrid_search"):
+        semantic_results, keyword_results = await asyncio.gather(
+            _semantic_search(query_embedding, document_id, pool),
+            _keyword_search(normalized, document_id, pool),
+        )
+
+        fused = reciprocal_rank_fusion(semantic_results, keyword_results)
+
+        if cross_encoder is not None:
+            with tracer.start_as_current_span("retrieval.cross_encoder_rerank"):
+                top_candidates = fused[:20]
+                fused = await loop.run_in_executor(
+                    thread_pool,
+                    cross_encoder.rerank_sync,
+                    query,
+                    top_candidates,
+                    top_k,
+                )
+        else:
+            fused = fused[:top_k]
 
     fused = enforce_token_budget(fused, token_budget)
 
     return fused
+
+
+def _result_score(r: RetrievalResult) -> float:
+    return r.cross_encoder_score or r.rrf_score
+
+
+async def retrieve_for_query(
+    query: str,
+    document_id: UUID,
+    pool: asyncpg.Pool,
+    embedder: Embedder,
+    llm_client: AsyncOpenAI | None = None,
+    top_k: int = 10,
+    cross_encoder: object | None = None,
+) -> list[RetrievalResult]:
+    """Retrieval entrypoint that adds HyDE query expansion and multi-hop splitting
+    on top of plain hybrid_search, per spec sections 4.2 and 4.3."""
+    import asyncio
+
+    if llm_client is not None and is_multi_hop(query):
+        subqueries = await split_subqueries(query, llm_client)
+        if len(subqueries) > 1:
+            results_per_sub = await asyncio.gather(
+                *(
+                    hybrid_search(
+                        sq, document_id, pool, embedder, top_k,
+                        settings.MULTI_HOP_TOKEN_BUDGET, cross_encoder,
+                    )
+                    for sq in subqueries
+                )
+            )
+            merged: dict[str, RetrievalResult] = {}
+            for results in results_per_sub:
+                for r in results:
+                    key = str(r.chunk_id)
+                    existing = merged.get(key)
+                    if existing is None or _result_score(r) > _result_score(existing):
+                        merged[key] = r
+            deduped = sorted(merged.values(), key=lambda r: -_result_score(r))
+            return enforce_token_budget(deduped, settings.MULTI_HOP_TOKEN_BUDGET)
+
+    if llm_client is not None and settings.HYDE_ENABLED and is_vague_query(query):
+        hyde_passage = await generate_hyde_passage(query, llm_client)
+        if hyde_passage:
+            from src.api.deps import thread_pool
+
+            loop = asyncio.get_running_loop()
+            hyde_embedding = await loop.run_in_executor(
+                thread_pool, embedder.embed_query_sync, hyde_passage
+            )
+            return await hybrid_search(
+                query, document_id, pool, embedder, top_k,
+                cross_encoder=cross_encoder, query_embedding_override=hyde_embedding,
+            )
+
+    return await hybrid_search(query, document_id, pool, embedder, top_k, cross_encoder=cross_encoder)

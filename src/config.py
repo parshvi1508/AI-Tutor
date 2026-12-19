@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     MAX_UPLOAD_SIZE_MB: int = 100
     MAX_PDF_PAGES: int = 500
     OCR_TIMEOUT_SECONDS: int = 300
+    DOCUMENT_PROCESSING_TIMEOUT_SECONDS: int = 3600
 
     SCHEMA_VERSION: str = "1.0.0"
 
@@ -35,7 +36,22 @@ class Settings(BaseSettings):
     CROSS_ENCODER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     CROSS_ENCODER_ENABLED: bool = True
 
+    EMBEDDING_MODEL: str = "intfloat/e5-base-v2"
+    EMBEDDING_DIM: int = 768
+
+    HYDE_ENABLED: bool = True
+    HYDE_MAX_QUERY_TOKENS: int = 10
+    MULTI_HOP_TOKEN_BUDGET: int = 5000
+
     OTEL_EXPORTER_OTLP_ENDPOINT: str = ""
+    OTEL_SERVICE_NAME: str = "ai-tutor"
+
+    CELERY_EAGER: bool = False
+    CELERY_TASK_MAX_RETRIES: int = 3
+
+    DATABASE_URL_REPLICA: str = ""
+
+    OCR_LANGUAGES: str = "en"
 
 
 settings = Settings()  # type: ignore[call-arg]

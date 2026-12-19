@@ -10,9 +10,12 @@ logger = logging.getLogger(__name__)
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 
 
-async def create_pool() -> asyncpg.Pool:
-    kwargs: dict = {"min_size": 2, "max_size": 10}
-    dsn = settings.DATABASE_URL
+async def create_pool(dsn: str | None = None) -> asyncpg.Pool:
+    # statement_cache_size=0: required when DATABASE_URL points at pgBouncer in
+    # transaction pooling mode, where each query can land on a different backend
+    # connection and asyncpg's prepared-statement cache would go stale.
+    kwargs: dict = {"min_size": 2, "max_size": 10, "statement_cache_size": 0}
+    dsn = dsn or settings.DATABASE_URL
     if "sslmode=require" in dsn:
         import ssl as _ssl
 
@@ -23,6 +26,14 @@ async def create_pool() -> asyncpg.Pool:
     if pool is None:
         raise RuntimeError("Failed to create database connection pool")
     return pool
+
+
+async def create_replica_pool() -> asyncpg.Pool | None:
+    """Optional read-replica pool for query endpoints (spec 7.3). Returns None
+    when DATABASE_URL_REPLICA is not configured, so callers fall back to primary."""
+    if not settings.DATABASE_URL_REPLICA:
+        return None
+    return await create_pool(settings.DATABASE_URL_REPLICA)
 
 
 async def _ensure_migrations_table(pool: asyncpg.Pool) -> None:

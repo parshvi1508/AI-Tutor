@@ -16,7 +16,7 @@ class TestEmbedder:
         except Exception:
             pytest.skip("sentence-transformers not installed")
         assert len(vecs) == 1
-        assert len(vecs[0]) == 384
+        assert len(vecs[0]) == embedder.dim
 
     @pytest.mark.asyncio
     async def test_embed_batch(self, embedder):
@@ -32,7 +32,7 @@ class TestEmbedder:
             vec = await embedder.embed_query("test query")
         except Exception:
             pytest.skip("sentence-transformers not installed")
-        assert len(vec) == 384
+        assert len(vec) == embedder.dim
 
     @pytest.mark.asyncio
     async def test_embeddings_normalized(self, embedder):
@@ -44,3 +44,15 @@ class TestEmbedder:
 
         norm = np.linalg.norm(vecs[0])
         assert abs(norm - 1.0) < 0.01
+
+
+class TestE5Prefixing:
+    def test_e5_model_prefixes_query_and_passage(self):
+        embedder = Embedder(model_name="intfloat/e5-base-v2", dim=768)
+        assert embedder._prefix_query("what is x") == "query: what is x"
+        assert embedder._prefix_passages(["a", "b"]) == ["passage: a", "passage: b"]
+
+    def test_non_e5_model_does_not_prefix(self):
+        embedder = Embedder(model_name="all-MiniLM-L6-v2", dim=384)
+        assert embedder._prefix_query("what is x") == "what is x"
+        assert embedder._prefix_passages(["a"]) == ["a"]

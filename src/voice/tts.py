@@ -1,5 +1,6 @@
 import io
 import logging
+import re
 import struct
 
 from src.models.voice import TTSResult
@@ -8,6 +9,13 @@ logger = logging.getLogger(__name__)
 
 MAX_TEXT_LENGTH = 5000
 SYNTHESIZE_TIMEOUT = 30
+
+_LATEX_MARKER = re.compile(r"\[LaTeX:.*?\]", re.DOTALL)
+
+
+def _strip_latex_for_speech(text: str) -> str:
+    """TTS reads an equation description, not raw LaTeX (spec 5.3)."""
+    return _LATEX_MARKER.sub("an equation", text)
 
 
 class TextToSpeech:
@@ -80,6 +88,8 @@ class TextToSpeech:
         except Exception:
             logger.warning("TTS model not available")
             return None
+
+        text = _strip_latex_for_speech(text)
 
         if len(text) > MAX_TEXT_LENGTH:
             text = text[:MAX_TEXT_LENGTH] + "..."

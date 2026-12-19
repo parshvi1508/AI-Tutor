@@ -6,10 +6,9 @@ from uuid import UUID
 
 import asyncpg
 import redis.asyncio as aioredis
-from fastapi import APIRouter, BackgroundTasks, FastAPI, File, Form, Request, UploadFile
+from fastapi import APIRouter, FastAPI, File, Form, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from src.api.deps import (
@@ -17,6 +16,7 @@ from src.api.deps import (
     get_cross_encoder,
     get_embedder,
     get_llm_client,
+    get_read_pool,
     get_stt,
     get_tts,
     process_document,
@@ -28,9 +28,9 @@ from src.api.middleware import (
     check_rate_limit,
     rate_limit_key,
 )
-from src.auth.dependencies import get_current_user, require_auth
+from src.auth.dependencies import require_auth
 from src.config import settings
-from src.db import create_pool, reset_stale_processing, run_migrations
+from src.db import create_pool, create_replica_pool, reset_stale_processing, run_migrations
 from src.models.query import QueryRequest
 from src.models.voice import TTSRequest
 from src.voice.fallback import voice_response
@@ -46,6 +46,10 @@ app.add_middleware(RequestIdMiddleware)
 
 Instrumentator().instrument(app).expose(app, endpoint="/metrics")
 
+from src.observability.tracing import setup_tracing  # noqa: E402
+
+setup_tracing(app)
+
 v1 = APIRouter(prefix="/v1")
 
 
@@ -57,6 +61,7 @@ async def startup():
     state.pool = await create_pool()
     await run_migrations(state.pool)
     await reset_stale_processing(state.pool)
+    state.replica_pool = await create_replica_pool()
     state.redis = aioredis.from_url(settings.REDIS_URL)
     logger.info("Application started")
 
@@ -65,6 +70,8 @@ async def startup():
 async def shutdown():
     if state.pool:
         await state.pool.close()
+    if state.replica_pool:
+        await state.replica_pool.close()
     if state.redis:
         await state.redis.close()
 
@@ -209,14 +216,15 @@ async def health():
 @v1.post("/documents/upload", status_code=202)
 async def upload_document(
     request: Request,
-    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
 ):
     pool = await _get_pool_or_503()
     redis_client = await _get_redis_or_503()
 
-    user = get_current_user(request)
-    owner_id = user.user_id if user else None
+    user = require_auth(request)
+    if isinstance(user, JSONResponse):
+        return user
+    owner_id = user.user_id
 
     allowed, retry_after = await check_rate_limit(
         redis_client, rate_limit_key(request, "upload"), settings.RATE_LIMIT_UPLOAD
@@ -271,7 +279,27 @@ async def upload_document(
         owner_id,
     )
 
-    background_tasks.add_task(process_document, document_id, tmp_path, pool)
+    if settings.CELERY_EAGER:
+        # Test/dev shortcut: run inline on this event loop instead of enqueuing,
+        # since a sync Celery task calling asyncio.run() cannot nest inside the
+        # already-running loop that is handling this request. Celery's own
+        # soft_time_limit (src/worker.py) doesn't apply on this path, so cap it
+        # here too instead of letting a stuck document hang the request forever.
+        try:
+            await asyncio.wait_for(
+                process_document(document_id, tmp_path, pool),
+                timeout=settings.DOCUMENT_PROCESSING_TIMEOUT_SECONDS,
+            )
+        except TimeoutError:
+            await pool.execute(
+                "UPDATE documents SET processing_status = 'failed', error_message = $1 WHERE document_id = $2",
+                f"Processing exceeded {settings.DOCUMENT_PROCESSING_TIMEOUT_SECONDS}s timeout",
+                document_id,
+            )
+    else:
+        from src.worker import process_document_task
+
+        process_document_task.delay(str(document_id), str(tmp_path))
 
     return {
         "document_id": str(document_id),
@@ -282,9 +310,11 @@ async def upload_document(
 
 @v1.get("/documents/{document_id}/status")
 async def document_status(document_id: UUID, request: Request):
-    pool = await _get_pool_or_503()
+    pool = await get_read_pool()
 
-    user = get_current_user(request)
+    user = require_auth(request)
+    if isinstance(user, JSONResponse):
+        return user
     row = await pool.fetchrow(
         """
         SELECT d.document_id, d.processing_status, d.total_pages, d.error_message,
@@ -297,7 +327,7 @@ async def document_status(document_id: UUID, request: Request):
     if not row:
         return JSONResponse({"error": "not_found", "message": "Document not found"}, status_code=404)
 
-    if user and row["owner_id"] and row["owner_id"] != user.user_id:
+    if row["owner_id"] and row["owner_id"] != user.user_id:
         return JSONResponse({"error": "forbidden", "message": "Not your document"}, status_code=403)
 
     return {
@@ -312,21 +342,18 @@ async def document_status(document_id: UUID, request: Request):
 
 @v1.get("/documents")
 async def list_documents(request: Request):
-    pool = await _get_pool_or_503()
-    user = get_current_user(request)
+    pool = await get_read_pool()
+    user = require_auth(request)
+    if isinstance(user, JSONResponse):
+        return user
 
-    if user:
-        rows = await pool.fetch(
-            """SELECT document_id, filename, processing_status, total_pages, upload_timestamp
-               FROM documents
-               WHERE owner_id = $1 OR owner_id IS NULL
-               ORDER BY upload_timestamp DESC""",
-            user.user_id,
-        )
-    else:
-        rows = await pool.fetch(
-            "SELECT document_id, filename, processing_status, total_pages, upload_timestamp FROM documents ORDER BY upload_timestamp DESC"
-        )
+    rows = await pool.fetch(
+        """SELECT document_id, filename, processing_status, total_pages, upload_timestamp
+           FROM documents
+           WHERE owner_id = $1 OR owner_id IS NULL
+           ORDER BY upload_timestamp DESC""",
+        user.user_id,
+    )
 
     return {
         "documents": [
@@ -345,16 +372,15 @@ async def list_documents(request: Request):
 @v1.delete("/documents/{document_id}", status_code=204)
 async def delete_document(document_id: UUID, request: Request):
     pool = await _get_pool_or_503()
-    user = get_current_user(request)
+    user = require_auth(request)
+    if isinstance(user, JSONResponse):
+        return user
 
-    if user:
-        result = await pool.execute(
-            "DELETE FROM documents WHERE document_id = $1 AND (owner_id = $2 OR owner_id IS NULL)",
-            document_id,
-            user.user_id,
-        )
-    else:
-        result = await pool.execute("DELETE FROM documents WHERE document_id = $1", document_id)
+    result = await pool.execute(
+        "DELETE FROM documents WHERE document_id = $1 AND (owner_id = $2 OR owner_id IS NULL)",
+        document_id,
+        user.user_id,
+    )
 
     if result == "DELETE 0":
         return JSONResponse({"error": "not_found", "message": "Document not found"}, status_code=404)
@@ -366,10 +392,12 @@ async def delete_document(document_id: UUID, request: Request):
 
 @v1.post("/query")
 async def query_textbook(request: Request, body: QueryRequest):
-    pool = await _get_pool_or_503()
+    pool = await get_read_pool()
     redis_client = await _get_redis_or_503()
 
-    user = get_current_user(request)
+    user = require_auth(request)
+    if isinstance(user, JSONResponse):
+        return user
 
     allowed, retry_after = await check_rate_limit(
         redis_client, rate_limit_key(request, "query"), settings.RATE_LIMIT_QUERIES
@@ -392,7 +420,7 @@ async def query_textbook(request: Request, body: QueryRequest):
             status_code=404,
         )
 
-    if user and doc["owner_id"] and doc["owner_id"] != user.user_id:
+    if doc["owner_id"] and doc["owner_id"] != user.user_id:
         return JSONResponse({"error": "forbidden", "message": "Not your document"}, status_code=403)
 
     from src.tutor.cache import get_cached_response, set_cached_response
@@ -417,12 +445,13 @@ async def query_textbook(request: Request, body: QueryRequest):
         llm_client = get_llm_client()
         retrieval_query = await rewrite_follow_up(body.query, history, llm_client)
 
-    from src.retrieval.searcher import hybrid_search
+    from src.retrieval.searcher import retrieve_for_query
 
     embedder = get_embedder()
     cross_encoder = get_cross_encoder()
-    chunks = await hybrid_search(
-        retrieval_query, body.document_id, pool, embedder, body.top_k,
+    llm_client = get_llm_client()
+    chunks = await retrieve_for_query(
+        retrieval_query, body.document_id, pool, embedder, llm_client, body.top_k,
         cross_encoder=cross_encoder,
     )
 
@@ -462,10 +491,12 @@ async def query_textbook(request: Request, body: QueryRequest):
 
 @v1.post("/query/stream")
 async def query_stream(request: Request, body: QueryRequest):
-    pool = await _get_pool_or_503()
+    pool = await get_read_pool()
     redis_client = await _get_redis_or_503()
 
-    user = get_current_user(request)
+    user = require_auth(request)
+    if isinstance(user, JSONResponse):
+        return user
 
     allowed, retry_after = await check_rate_limit(
         redis_client, rate_limit_key(request, "query"), settings.RATE_LIMIT_QUERIES
@@ -485,7 +516,7 @@ async def query_stream(request: Request, body: QueryRequest):
     if doc["processing_status"] != "completed":
         return JSONResponse({"error": "document_not_found", "message": "Document not yet processed"}, status_code=404)
 
-    if user and doc["owner_id"] and doc["owner_id"] != user.user_id:
+    if doc["owner_id"] and doc["owner_id"] != user.user_id:
         return JSONResponse({"error": "forbidden", "message": "Not your document"}, status_code=403)
 
     from src.tutor.session import get_session_history
@@ -501,16 +532,17 @@ async def query_stream(request: Request, body: QueryRequest):
         llm_client = get_llm_client()
         retrieval_query = await rewrite_follow_up(body.query, history, llm_client)
 
-    from src.retrieval.searcher import hybrid_search
+    from src.retrieval.searcher import retrieve_for_query
 
     embedder = get_embedder()
     cross_encoder = get_cross_encoder()
+    llm_client_for_retrieval = get_llm_client()
 
     async def event_generator():
         yield "event: retrieval_start\ndata: {}\n\n"
 
-        chunks = await hybrid_search(
-            retrieval_query, body.document_id, pool, embedder, body.top_k,
+        chunks = await retrieve_for_query(
+            retrieval_query, body.document_id, pool, embedder, llm_client_for_retrieval, body.top_k,
             cross_encoder=cross_encoder,
         )
 
@@ -601,13 +633,6 @@ async def health_legacy():
         status_code=301,
         headers={"Location": "/v1/health"},
     )
-
-
-# ── Static files for frontend demo ─────────────────────
-
-frontend_dir = Path(__file__).parent.parent.parent / "frontend"
-if frontend_dir.exists():
-    app.mount("/", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
 
 
 # ── Helpers ──────────────────────────────────────────────

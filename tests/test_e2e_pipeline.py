@@ -16,16 +16,28 @@ POLL_INTERVAL = 2.0
 MAX_WAIT = 120.0
 
 
+async def _auth_headers(app_client, email: str) -> dict[str, str]:
+    resp = await app_client.post(
+        "/v1/auth/register",
+        json={"email": email, "password": "testpassword123"},
+    )
+    assert resp.status_code == 201, resp.text
+    token = resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
 @pytest.mark.asyncio
 async def test_full_pipeline(app_client):
     """Upload PDF, wait for processing, query, verify structured response, citations."""
     assert TEST_PDF.exists(), f"Test PDF not found: {TEST_PDF}"
+    headers = await _auth_headers(app_client, "e2e_full_pipeline@test.com")
 
     # ── 1. Upload ────────────────────────────────────────
     with open(TEST_PDF, "rb") as f:
         resp = await app_client.post(
             "/v1/documents/upload",
             files={"file": ("test_textbook.pdf", f, "application/pdf")},
+            headers=headers,
         )
     assert resp.status_code == 202, f"Upload failed: {resp.text}"
     data = resp.json()
@@ -40,7 +52,7 @@ async def test_full_pipeline(app_client):
         if time.monotonic() - start > MAX_WAIT:
             pytest.fail(f"Document processing timed out after {MAX_WAIT}s (status={status})")
         await asyncio.sleep(POLL_INTERVAL)
-        resp = await app_client.get(f"/v1/documents/{document_id}/status")
+        resp = await app_client.get(f"/v1/documents/{document_id}/status", headers=headers)
         assert resp.status_code == 200
         status = resp.json()["status"]
 
@@ -50,7 +62,7 @@ async def test_full_pipeline(app_client):
     assert status_data["chunks_count"] > 0
 
     # ── 3. List documents ────────────────────────────────
-    resp = await app_client.get("/v1/documents")
+    resp = await app_client.get("/v1/documents", headers=headers)
     assert resp.status_code == 200
     docs = resp.json()["documents"]
     doc_ids = [d["document_id"] for d in docs]
@@ -64,6 +76,7 @@ async def test_full_pipeline(app_client):
             "query": "What is an algorithm?",
             "top_k": 5,
         },
+        headers=headers,
     )
     assert resp.status_code == 200
     q1 = resp.json()
@@ -86,6 +99,7 @@ async def test_full_pipeline(app_client):
             "query": "What is the time complexity of Bubble Sort?",
             "top_k": 5,
         },
+        headers=headers,
     )
     assert resp.status_code == 200
     q2 = resp.json()
@@ -104,6 +118,7 @@ async def test_full_pipeline(app_client):
             "query": "Explain the difference between a stack and a queue.",
             "top_k": 5,
         },
+        headers=headers,
     )
     assert resp.status_code == 200
     q3 = resp.json()
@@ -119,6 +134,7 @@ async def test_full_pipeline(app_client):
             "query": "What is quantum entanglement?",
             "top_k": 5,
         },
+        headers=headers,
     )
     assert resp.status_code == 200
     q4 = resp.json()
@@ -134,6 +150,7 @@ async def test_full_pipeline(app_client):
             "top_k": 5,
             "session_id": "e2e_test_session",
         },
+        headers=headers,
     )
     assert resp.status_code == 200
 
@@ -145,13 +162,14 @@ async def test_full_pipeline(app_client):
             "top_k": 5,
             "session_id": "e2e_test_session",
         },
+        headers=headers,
     )
     assert resp.status_code == 200
     q_followup = resp.json()
     assert q_followup["answer"], "Follow-up answer should not be empty"
 
     # ── 9. Cleanup ───────────────────────────────────────
-    resp = await app_client.delete(f"/v1/documents/{document_id}")
+    resp = await app_client.delete(f"/v1/documents/{document_id}", headers=headers)
     assert resp.status_code == 204
 
 
@@ -159,11 +177,13 @@ async def test_full_pipeline(app_client):
 async def test_duplicate_upload_rejected(app_client):
     """Same PDF uploaded twice should return 409."""
     assert TEST_PDF.exists()
+    headers = await _auth_headers(app_client, "e2e_duplicate_upload@test.com")
 
     with open(TEST_PDF, "rb") as f:
         resp1 = await app_client.post(
             "/v1/documents/upload",
             files={"file": ("test_textbook.pdf", f, "application/pdf")},
+            headers=headers,
         )
     assert resp1.status_code == 202
     doc_id = resp1.json()["document_id"]
@@ -172,11 +192,12 @@ async def test_duplicate_upload_rejected(app_client):
         resp2 = await app_client.post(
             "/v1/documents/upload",
             files={"file": ("test_textbook.pdf", f, "application/pdf")},
+            headers=headers,
         )
     assert resp2.status_code == 409
 
     # Cleanup
-    await app_client.delete(f"/v1/documents/{doc_id}")
+    await app_client.delete(f"/v1/documents/{doc_id}", headers=headers)
 
 
 @pytest.mark.asyncio

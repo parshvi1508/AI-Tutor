@@ -35,14 +35,19 @@ async def generate_response(
 ) -> QueryResponse:
     messages, prompt_tokens = build_prompt(query, chunks, history=history)
 
+    from src.observability.tracing import get_tracer
+
+    tracer = get_tracer()
+
     try:
-        completion = await llm_client.chat.completions.create(
-            model=settings.LLM_MODEL,
-            messages=messages,
-            max_tokens=RESPONSE_RESERVE,
-            temperature=0.3,
-            timeout=LLM_TIMEOUT,
-        )
+        with tracer.start_as_current_span("llm.generate_response"):
+            completion = await llm_client.chat.completions.create(
+                model=settings.LLM_MODEL,
+                messages=messages,
+                max_tokens=RESPONSE_RESERVE,
+                temperature=0.3,
+                timeout=LLM_TIMEOUT,
+            )
     except Exception:
         logger.exception("LLM call failed")
         raise

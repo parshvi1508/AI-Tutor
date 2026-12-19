@@ -1,6 +1,16 @@
 import pytest
 
 
+async def _auth_headers(app_client, email: str) -> dict[str, str]:
+    resp = await app_client.post(
+        "/v1/auth/register",
+        json={"email": email, "password": "testpassword123"},
+    )
+    assert resp.status_code == 201, resp.text
+    token = resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
 @pytest.mark.asyncio
 async def test_health_returns_200(app_client):
     resp = await app_client.get("/v1/health")
@@ -14,16 +24,34 @@ async def test_health_returns_200(app_client):
 
 @pytest.mark.asyncio
 async def test_list_documents_empty(app_client):
-    resp = await app_client.get("/v1/documents")
+    headers = await _auth_headers(app_client, "list_empty@example.com")
+    resp = await app_client.get("/v1/documents", headers=headers)
     assert resp.status_code == 200
     assert resp.json()["documents"] == []
 
 
 @pytest.mark.asyncio
-async def test_upload_non_pdf(app_client):
+async def test_list_documents_requires_auth(app_client):
+    resp = await app_client.get("/v1/documents")
+    assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_upload_requires_auth(app_client):
     resp = await app_client.post(
         "/v1/documents/upload",
         files={"file": ("test.txt", b"not a pdf", "text/plain")},
+    )
+    assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_upload_non_pdf(app_client):
+    headers = await _auth_headers(app_client, "upload_non_pdf@example.com")
+    resp = await app_client.post(
+        "/v1/documents/upload",
+        files={"file": ("test.txt", b"not a pdf", "text/plain")},
+        headers=headers,
     )
     assert resp.status_code == 400
     assert resp.json()["error"] == "invalid_file"
@@ -31,36 +59,54 @@ async def test_upload_non_pdf(app_client):
 
 @pytest.mark.asyncio
 async def test_document_status_not_found(app_client):
-    resp = await app_client.get("/v1/documents/00000000-0000-0000-0000-000000000000/status")
+    headers = await _auth_headers(app_client, "status_not_found@example.com")
+    resp = await app_client.get("/v1/documents/00000000-0000-0000-0000-000000000000/status", headers=headers)
     assert resp.status_code == 404
 
 
 @pytest.mark.asyncio
 async def test_delete_not_found(app_client):
-    resp = await app_client.delete("/v1/documents/00000000-0000-0000-0000-000000000000")
+    headers = await _auth_headers(app_client, "delete_not_found@example.com")
+    resp = await app_client.delete("/v1/documents/00000000-0000-0000-0000-000000000000", headers=headers)
     assert resp.status_code == 404
 
 
 @pytest.mark.asyncio
-async def test_query_empty_string(app_client):
-    resp = await app_client.post(
-        "/v1/query",
-        json={
-            "document_id": "00000000-0000-0000-0000-000000000000",
-            "query": "",
-        },
-    )
-    assert resp.status_code == 422
-
-
-@pytest.mark.asyncio
-async def test_query_document_not_found(app_client):
+async def test_query_requires_auth(app_client):
     resp = await app_client.post(
         "/v1/query",
         json={
             "document_id": "00000000-0000-0000-0000-000000000000",
             "query": "What is photosynthesis?",
         },
+    )
+    assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_query_empty_string(app_client):
+    headers = await _auth_headers(app_client, "query_empty@example.com")
+    resp = await app_client.post(
+        "/v1/query",
+        json={
+            "document_id": "00000000-0000-0000-0000-000000000000",
+            "query": "",
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_query_document_not_found(app_client):
+    headers = await _auth_headers(app_client, "query_not_found@example.com")
+    resp = await app_client.post(
+        "/v1/query",
+        json={
+            "document_id": "00000000-0000-0000-0000-000000000000",
+            "query": "What is photosynthesis?",
+        },
+        headers=headers,
     )
     assert resp.status_code == 404
 

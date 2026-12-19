@@ -4,21 +4,61 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - DATABASE_URL=postgresql://tutor:tutor@db:5432/aitutor
+      - DATABASE_URL=postgresql://tutor:tutor@pgbouncer:6432/aitutor
+      - DATABASE_URL_REPLICA=${DATABASE_URL_REPLICA:-}
       - REDIS_URL=redis://redis:6379/0
       - LLM_API_KEY=${LLM_API_KEY}
       - LLM_BASE_URL=${LLM_BASE_URL:-https://api.groq.com/openai/v1}
       - LLM_MODEL=${LLM_MODEL:-llama-3.3-70b-versatile}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-intfloat/e5-base-v2}
+      - EMBEDDING_DIM=${EMBEDDING_DIM:-768}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      - CELERY_EAGER=false
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
+      pgbouncer:
+        condition: service_started
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
       timeout: 10s
       retries: 3
+
+  worker:
+    build: .
+    command: ["celery", "-A", "src.worker", "worker", "--loglevel=info", "--concurrency=2"]
+    environment:
+      - DATABASE_URL=postgresql://tutor:tutor@pgbouncer:6432/aitutor
+      - REDIS_URL=redis://redis:6379/0
+      - LLM_API_KEY=${LLM_API_KEY}
+      - LLM_BASE_URL=${LLM_BASE_URL:-https://api.groq.com/openai/v1}
+      - LLM_MODEL=${LLM_MODEL:-llama-3.3-70b-versatile}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-intfloat/e5-base-v2}
+      - EMBEDDING_DIM=${EMBEDDING_DIM:-768}
+      - CELERY_EAGER=false
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      pgbouncer:
+        condition: service_started
+
+  pgbouncer:
+    image: edoburu/pgbouncer:1.21.0
+    environment:
+      - DATABASE_URL=postgresql://tutor:tutor@db:5432/aitutor
+      - POOL_MODE=transaction
+      - MAX_CLIENT_CONN=200
+      - DEFAULT_POOL_SIZE=20
+    ports:
+      - "6432:6432"
+    depends_on:
+      db:
+        condition: service_healthy
 
   db:
     image: pgvector/pgvector:pg16

@@ -1,8 +1,11 @@
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from pathlib import Path
 from uuid import UUID
 
 import fitz
+import numpy as np
 
 from src.config import settings
 from src.models.document import BoundingBox, OcrEngine, RawPage
@@ -90,9 +93,15 @@ def _extract_surya_page(page: fitz.Page, page_num: int) -> RawPage:
 
     img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
 
+    from src.ocr.preprocess import preprocess_for_ocr
+
+    img_array = preprocess_for_ocr(np.array(img))
+    img = Image.fromarray(img_array)
+
+    langs = [lang.strip() for lang in settings.OCR_LANGUAGES.split(",") if lang.strip()] or ["en"]
     results = run_ocr(
         [img],
-        [["en"]],
+        [langs],
         models["det_model"],
         models["det_proc"],
         models["rec_model"],
@@ -128,6 +137,31 @@ def _extract_surya_page(page: fitz.Page, page_num: int) -> RawPage:
     )
 
 
+def _extract_surya_page_with_timeout(page: fitz.Page, page_num: int) -> RawPage:
+    """Surya has no built-in cancellation; bound its wall-clock time per page
+    from the outside with a throwaway thread so one bad/huge page can't hang
+    the whole document forever (spec 4.3/12: flag as low-confidence, keep going)."""
+    executor = ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(_extract_surya_page, page, page_num)
+    try:
+        return future.result(timeout=settings.OCR_TIMEOUT_SECONDS)
+    except FutureTimeoutError:
+        logger.error(
+            "OCR timed out after %ds on page %d; marking unreadable and continuing",
+            settings.OCR_TIMEOUT_SECONDS,
+            page_num,
+        )
+        return RawPage(
+            page_number=page_num,
+            raw_text="",
+            bounding_boxes=[],
+            ocr_confidence=0.0,
+            ocr_engine=OcrEngine.SURYA,
+        )
+    finally:
+        executor.shutdown(wait=False)
+
+
 def extract_pdf_sync(file_path: Path, document_id: UUID) -> list[RawPage]:
     file_size = file_path.stat().st_size
     if file_size > MAX_FILE_SIZE:
@@ -154,7 +188,7 @@ def extract_pdf_sync(file_path: Path, document_id: UUID) -> list[RawPage]:
             if _page_has_text_layer(page):
                 raw_page = _extract_pymupdf_page(page, page_num)
             else:
-                raw_page = _extract_surya_page(page, page_num)
+                raw_page = _extract_surya_page_with_timeout(page, page_num)
 
             if len(raw_page.raw_text) > 50_000:
                 logger.warning("Page %d exceeds 50k chars, truncating", page_num)
