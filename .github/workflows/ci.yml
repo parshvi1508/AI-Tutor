@@ -47,11 +47,16 @@ jobs:
           --health-retries 5
         ports:
           - 6379:6379
+      ollama:
+        image: ollama/ollama:latest
+        ports:
+          - 11434:11434
     env:
       DATABASE_URL: postgresql://test:test@localhost:5432/test
       REDIS_URL: redis://localhost:6379/0
       LLM_API_KEY: test-key-for-ci
       LLM_BASE_URL: http://localhost:11434/v1
+      LLM_MODEL: qwen2.5:1.5b
       JWT_SECRET: ci-test-secret-not-for-production
     steps:
       - uses: actions/checkout@v4
@@ -72,6 +77,14 @@ jobs:
             echo "Applying $f"
             PGPASSWORD=test psql -h localhost -U test -d test -f "$f"
           done
+
+      - name: Wait for Ollama and pull CI test model
+        run: |
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:11434/api/tags > /dev/null && break
+            sleep 2
+          done
+          curl -sf http://localhost:11434/api/pull -d '{"model":"qwen2.5:1.5b","stream":false}'
 
       - name: Run tests (skip ML-heavy tests in CI)
         run: >-
