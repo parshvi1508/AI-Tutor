@@ -1,5 +1,6 @@
 import json
 import logging
+from uuid import UUID
 
 import redis.asyncio as aioredis
 
@@ -10,11 +11,21 @@ SESSION_TTL = 7200
 MAX_HISTORY = 10
 
 
+def _session_key(user_id: UUID, document_id: UUID, session_id: str) -> str:
+    # Scoped by user + document + the client-supplied session_id: a session_id
+    # alone is client-chosen and not guaranteed unique or secret, so keying
+    # only on it would let one user read or append to another user's
+    # conversation by guessing or reusing their session_id.
+    return f"{SESSION_PREFIX}{user_id}:{document_id}:{session_id}"
+
+
 async def get_session_history(
     redis_client: aioredis.Redis,
+    user_id: UUID,
+    document_id: UUID,
     session_id: str,
 ) -> list[dict[str, str]]:
-    key = f"{SESSION_PREFIX}{session_id}"
+    key = _session_key(user_id, document_id, session_id)
     try:
         data = await redis_client.lrange(key, 0, MAX_HISTORY * 2 - 1)
         messages: list[dict[str, str]] = []
@@ -28,11 +39,13 @@ async def get_session_history(
 
 async def store_exchange(
     redis_client: aioredis.Redis,
+    user_id: UUID,
+    document_id: UUID,
     session_id: str,
     question: str,
     answer: str,
 ) -> None:
-    key = f"{SESSION_PREFIX}{session_id}"
+    key = _session_key(user_id, document_id, session_id)
     try:
         pipe = redis_client.pipeline()
         pipe.rpush(key, json.dumps({"role": "user", "content": question}))

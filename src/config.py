@@ -1,4 +1,7 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
+
+_INSECURE_JWT_SECRETS = {"change-me-in-production", "secret", "changeme", "password", ""}
 
 
 class Settings(BaseSettings):
@@ -22,16 +25,29 @@ class Settings(BaseSettings):
     OCR_TIMEOUT_SECONDS: int = 300
     DOCUMENT_PROCESSING_TIMEOUT_SECONDS: int = 3600
 
+    JOB_LEASE_SECONDS: int = 600
+    JOB_POLL_INTERVAL_SECONDS: int = 5
+
     SCHEMA_VERSION: str = "1.0.0"
 
     PDF_STORAGE_DIR: str = "data/pdfs"
 
-    JWT_SECRET: str = "change-me-in-production"
+    JWT_SECRET: str
     JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_EXPIRE_MINUTES: int = 60
     JWT_REFRESH_EXPIRE_DAYS: int = 7
 
     CORS_ORIGINS: str = "*"
+
+    @field_validator("JWT_SECRET")
+    @classmethod
+    def _reject_weak_jwt_secret(cls, v: str) -> str:
+        if v.strip().lower() in _INSECURE_JWT_SECRETS or len(v) < 32:
+            raise ValueError(
+                "JWT_SECRET must be set to a random value of at least 32 characters. "
+                "Refusing to start with a missing, default or weak secret."
+            )
+        return v
 
     CROSS_ENCODER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     CROSS_ENCODER_ENABLED: bool = True
@@ -49,8 +65,6 @@ class Settings(BaseSettings):
     PROCESS_DOCUMENT_INLINE: bool = False
 
     DATABASE_URL_REPLICA: str = ""
-
-    OCR_LANGUAGES: str = "en"
 
 
 settings = Settings()  # type: ignore[call-arg]

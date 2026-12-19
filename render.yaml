@@ -5,10 +5,11 @@ services:
     dockerfilePath: ./Dockerfile
     healthCheckPath: /v1/health
     # Persistent disk: uploaded PDFs must survive a process restart/OOM for
-    # startup recovery (recover_pending_documents) to find and reschedule
-    # them. Without this disk, PDF_STORAGE_DIR lives on the container's
-    # ephemeral filesystem and is wiped on every redeploy/restart, same as
-    # before. Disks require a paid Render instance type (not the Free plan).
+    # the job queue's poller (src/api/routes.py: _job_poller, src/db.py:
+    # claim_next_document) to find and reschedule them. Without this disk,
+    # PDF_STORAGE_DIR lives on the container's ephemeral filesystem and is
+    # wiped on every redeploy/restart, same as before. Disks require a paid
+    # Render instance type (not the Free plan).
     disk:
       name: aitutor-uploads
       mountPath: /var/data

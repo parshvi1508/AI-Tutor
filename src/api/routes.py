@@ -1,6 +1,9 @@
 import asyncio
+import contextlib
 import logging
+import os
 import shutil
+import socket
 import tempfile
 from pathlib import Path
 from uuid import UUID
@@ -33,10 +36,12 @@ from src.api.middleware import (
 from src.auth.dependencies import require_auth
 from src.config import settings
 from src.db import (
+    claim_document,
+    claim_next_document,
     create_pool,
     create_replica_pool,
-    recover_pending_documents,
-    reset_stale_processing,
+    fail_document,
+    heartbeat_document,
     run_migrations,
 )
 from src.models.query import QueryRequest
@@ -60,6 +65,11 @@ setup_tracing(app)
 
 v1 = APIRouter(prefix="/v1")
 
+# Identifies this process as a job-queue worker/claimant. Unique per process
+# (not just per host) so two gunicorn workers on the same box never look like
+# the same claimant to heartbeat_document's worker_id check.
+WORKER_ID = f"{socket.gethostname()}:{os.getpid()}"
+
 
 @app.on_event("startup")
 async def startup():
@@ -68,23 +78,24 @@ async def startup():
     setup_logging()
     state.pool = await create_pool()
     await run_migrations(state.pool)
-    await reset_stale_processing(state.pool)
     state.replica_pool = await create_replica_pool()
     state.redis = aioredis.from_url(settings.REDIS_URL)
 
-    to_recover = await recover_pending_documents(state.pool)
-    for item in to_recover:
-        task = asyncio.create_task(
-            _process_with_timeout(item["document_id"], item["pdf_path"], state.pool)
-        )
-        state.background_tasks.add(task)
-        task.add_done_callback(state.background_tasks.discard)
+    # The persistent job queue (src/db.py: documents rows double as jobs) is
+    # driven by this one continuous poller rather than a startup-only scan:
+    # it also picks up any job whose lease lapses later (a worker killed
+    # mid-run), not just ones stuck at boot.
+    state.poller_task = asyncio.create_task(_job_poller(state.pool))
 
     logger.info("Application started")
 
 
 @app.on_event("shutdown")
 async def shutdown():
+    if state.poller_task:
+        state.poller_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await state.poller_task
     if state.pool:
         await state.pool.close()
     if state.replica_pool:
@@ -112,6 +123,14 @@ async def register(request: Request):
 
     password_hash = bcrypt.hash(body.password)
 
+    # Public self-registration is student-only: a client-supplied `role` of
+    # "admin" or "institution" is never honoured here, regardless of what the
+    # request body claims, or anyone could mint themselves an admin account.
+    # Elevated roles must be granted out-of-band (direct DB/ops action).
+    from src.auth.models import UserRole
+
+    role = UserRole.STUDENT
+
     user_id = await pool.fetchval(
         """
         INSERT INTO users (email, password_hash, role, institution_id)
@@ -120,11 +139,11 @@ async def register(request: Request):
         """,
         body.email,
         password_hash,
-        body.role.value,
+        role.value,
         body.institution_id,
     )
 
-    access = create_access_token(user_id, body.role.value)
+    access = create_access_token(user_id, role.value)
     refresh = create_refresh_token(user_id)
 
     return {"access_token": access, "refresh_token": refresh, "token_type": "bearer", "user_id": str(user_id)}
@@ -264,18 +283,67 @@ async def health_deep():
 # ── Documents ────────────────────────────────────────────
 
 
-async def _process_with_timeout(document_id: UUID, tmp_path: Path, pool: asyncpg.Pool) -> None:
+async def _heartbeat_loop(document_id: UUID, pool: asyncpg.Pool, worker_id: str) -> None:
+    """Periodically extends the lease of a job this worker holds, so the
+    poller doesn't mistake a long-running document for one whose worker
+    died. Cancelled by _process_with_timeout once processing finishes."""
+    interval = max(5, settings.JOB_LEASE_SECONDS // 3)
+    while True:
+        await asyncio.sleep(interval)
+        await heartbeat_document(pool, document_id, worker_id, settings.JOB_LEASE_SECONDS)
+
+
+async def _process_with_timeout(
+    document_id: UUID, tmp_path: Path, pool: asyncpg.Pool, worker_id: str = WORKER_ID
+) -> None:
+    """Runs the pipeline for a document this worker has already claimed
+    (status='processing', lease held), keeping its lease alive meanwhile."""
+    heartbeat_task = asyncio.create_task(_heartbeat_loop(document_id, pool, worker_id))
     try:
         await asyncio.wait_for(
             process_document(document_id, tmp_path, pool),
             timeout=settings.DOCUMENT_PROCESSING_TIMEOUT_SECONDS,
         )
     except TimeoutError:
-        await pool.execute(
-            "UPDATE documents SET processing_status = 'failed', error_message = $1 WHERE document_id = $2",
-            f"Processing exceeded {settings.DOCUMENT_PROCESSING_TIMEOUT_SECONDS}s timeout",
-            document_id,
+        await fail_document(
+            pool, document_id, f"Processing exceeded {settings.DOCUMENT_PROCESSING_TIMEOUT_SECONDS}s timeout"
         )
+    finally:
+        heartbeat_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await heartbeat_task
+
+
+async def _job_poller(pool: asyncpg.Pool) -> None:
+    """Continuously claims and runs claimable document-processing jobs:
+    freshly-uploaded ones, and ones whose lease lapsed because the worker
+    that held them died mid-run. This is the queue's automatic recovery —
+    it keeps running for the life of the process, not just once at startup."""
+    while True:
+        try:
+            document_id = await claim_next_document(pool, WORKER_ID, settings.JOB_LEASE_SECONDS)
+            if document_id is None:
+                await asyncio.sleep(settings.JOB_POLL_INTERVAL_SECONDS)
+                continue
+
+            pdf_path = Path(settings.PDF_STORAGE_DIR) / f"{document_id}.pdf"
+            if not pdf_path.is_file():
+                await fail_document(
+                    pool,
+                    document_id,
+                    "Original PDF unavailable after restart; please re-upload",
+                    permanent=True,
+                )
+                continue
+
+            task = asyncio.create_task(_process_with_timeout(document_id, pdf_path, pool, WORKER_ID))
+            state.background_tasks.add(task)
+            task.add_done_callback(state.background_tasks.discard)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Job poller iteration failed")
+            await asyncio.sleep(settings.JOB_POLL_INTERVAL_SECONDS)
 
 
 @v1.post("/documents/upload", status_code=202)
@@ -318,11 +386,15 @@ async def upload_document(
 
     checksum = compute_sha256(tmp_path)
 
+    # Dedup is scoped per-owner, not global: a global UNIQUE on checksum would
+    # let one user's upload collide with (and leak the document_id/status of)
+    # a different user's document with identical bytes.
     existing = await pool.fetchrow(
-        "SELECT document_id, processing_status FROM documents WHERE checksum_sha256 = $1",
+        "SELECT document_id, processing_status FROM documents WHERE owner_id = $1 AND checksum_sha256 = $2",
+        owner_id,
         checksum,
     )
-    if existing:
+    if existing and existing["processing_status"] != "failed":
         tmp_path.unlink(missing_ok=True)
         return JSONResponse(
             {
@@ -333,33 +405,50 @@ async def upload_document(
             status_code=409,
         )
 
-    document_id = await pool.fetchval(
-        """
-        INSERT INTO documents (filename, checksum_sha256, schema_version, owner_id)
-        VALUES ($1, $2, $3, $4)
-        RETURNING document_id
-        """,
-        file.filename,
-        checksum,
-        settings.SCHEMA_VERSION,
-        owner_id,
-    )
+    if existing:
+        # A prior attempt at this same file failed: retry it under the same
+        # document_id instead of leaving it stuck, resetting its retry budget.
+        document_id = existing["document_id"]
+        await pool.execute(
+            """
+            UPDATE documents
+            SET processing_status = 'pending', attempts = 0, error_message = NULL, filename = $1
+            WHERE document_id = $2
+            """,
+            file.filename,
+            document_id,
+        )
+    else:
+        document_id = await pool.fetchval(
+            """
+            INSERT INTO documents (filename, checksum_sha256, schema_version, owner_id)
+            VALUES ($1, $2, $3, $4)
+            RETURNING document_id
+            """,
+            file.filename,
+            checksum,
+            settings.SCHEMA_VERSION,
+            owner_id,
+        )
 
     # Persist to durable storage *before* scheduling processing, not only on
     # success/failure cleanup: a background task killed mid-run (OOM, deploy
-    # restart) must still leave the PDF on disk so startup recovery can find
-    # it and reschedule it, instead of leaving the document stuck forever.
+    # restart) must still leave the PDF on disk so the job queue can find it
+    # and reschedule it, instead of leaving the document stuck forever.
     storage_dir = Path(settings.PDF_STORAGE_DIR)
     storage_dir.mkdir(parents=True, exist_ok=True)
     pdf_path = storage_dir / f"{document_id}.pdf"
     shutil.move(str(tmp_path), str(pdf_path))
 
-    if settings.PROCESS_DOCUMENT_INLINE:
+    claimed = await claim_document(pool, document_id, WORKER_ID, settings.JOB_LEASE_SECONDS)
+    if not claimed:
+        logger.warning("Could not claim freshly created document %s; poller will pick it up", document_id)
+    elif settings.PROCESS_DOCUMENT_INLINE:
         # Test/dev shortcut: await inline so tests see the final status
         # synchronously, no background task in flight after the request returns.
-        await _process_with_timeout(document_id, pdf_path, pool)
+        await _process_with_timeout(document_id, pdf_path, pool, WORKER_ID)
     else:
-        background_tasks.add_task(_process_with_timeout, document_id, pdf_path, pool)
+        background_tasks.add_task(_process_with_timeout, document_id, pdf_path, pool, WORKER_ID)
 
     return {
         "document_id": str(document_id),
@@ -496,7 +585,7 @@ async def query_textbook(request: Request, body: QueryRequest):
 
     history: list[dict[str, str]] = []
     if body.session_id:
-        history = await get_session_history(redis_client, body.session_id)
+        history = await get_session_history(redis_client, user.user_id, body.document_id, body.session_id)
 
     retrieval_query = body.query
     if history:
@@ -539,7 +628,9 @@ async def query_textbook(request: Request, body: QueryRequest):
         resp_dict = response.model_dump()
 
         if body.session_id:
-            await store_exchange(redis_client, body.session_id, body.query, response.answer)
+            await store_exchange(
+                redis_client, user.user_id, body.document_id, body.session_id, body.query, response.answer
+            )
         else:
             await set_cached_response(redis_client, doc_id_str, body.query, resp_dict)
 
@@ -588,7 +679,7 @@ async def query_stream(request: Request, body: QueryRequest):
 
     history: list[dict[str, str]] = []
     if body.session_id:
-        history = await get_session_history(redis_client, body.session_id)
+        history = await get_session_history(redis_client, user.user_id, body.document_id, body.session_id)
 
     retrieval_query = body.query
     if history:

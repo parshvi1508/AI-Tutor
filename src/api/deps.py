@@ -1,7 +1,8 @@
 import asyncio
 import hashlib
 import logging
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+import multiprocessing
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import UUID
 
@@ -14,13 +15,53 @@ from src.indexing.embedder import Embedder
 from src.voice.stt import SpeechToText
 from src.voice.tts import TextToSpeech
 
-# Sized for a single-gunicorn-worker, small-instance deployment: one OCR
-# subprocess at a time, since each Surya load is several hundred MB and a
-# second concurrent one is what pushes a 512MB-class instance into OOM.
-process_pool = ProcessPoolExecutor(max_workers=1)
 thread_pool = ThreadPoolExecutor(max_workers=2)
 
 logger = logging.getLogger(__name__)
+
+
+class _TerminableProcessPool:
+    """A single-worker OCR subprocess pool that a hung call can actually be
+    killed from, unlike concurrent.futures.ProcessPoolExecutor.
+
+    ProcessPoolExecutor has no public way to stop a work item once its
+    worker process has started it — cancelling the asyncio-side future (or
+    even calling executor.shutdown()) just abandons waiting for it while the
+    worker keeps running the stuck call in the background, leaking a process
+    (and, for Surya, its loaded model) every time OCR wedges. This wraps
+    multiprocessing.pool.Pool instead: Pool.terminate() sends SIGTERM to its
+    worker immediately, so a timeout can genuinely reclaim the process.
+
+    Sized for a single-gunicorn-worker, small-instance deployment: one OCR
+    subprocess at a time, since each Surya load is several hundred MB and a
+    second concurrent one is what pushes a 512MB-class instance into OOM.
+    """
+
+    def __init__(self) -> None:
+        self._pool = multiprocessing.get_context("spawn").Pool(processes=1)
+        # Dedicated, not the shared thread_pool: this thread just blocks on
+        # async_result.get(timeout) for however long OCR takes (up to
+        # DOCUMENT_PROCESSING_TIMEOUT_SECONDS), and must not starve
+        # thread_pool's other, normally-brief, work.
+        self._wait_executor = ThreadPoolExecutor(max_workers=1)
+
+    def _recycle(self) -> None:
+        self._pool.terminate()
+        self._pool.join()
+        self._pool = multiprocessing.get_context("spawn").Pool(processes=1)
+
+    async def run(self, fn, args: tuple, timeout: float):
+        loop = asyncio.get_running_loop()
+        async_result = self._pool.apply_async(fn, args)
+        try:
+            return await loop.run_in_executor(self._wait_executor, async_result.get, timeout)
+        except multiprocessing.TimeoutError as exc:
+            logger.error("OCR worker exceeded %ss; killing and restarting its subprocess", timeout)
+            self._recycle()
+            raise TimeoutError(f"OCR extraction exceeded {timeout}s") from exc
+
+
+process_pool = _TerminableProcessPool()
 
 
 class AppState:
@@ -32,6 +73,7 @@ class AppState:
     stt: SpeechToText | None = None
     tts: TextToSpeech | None = None
     cross_encoder: object | None = None
+    poller_task: asyncio.Task | None = None
 
     def __init__(self) -> None:
         self.background_tasks: set[asyncio.Task] = set()
@@ -173,12 +215,14 @@ def _enrich_tables_and_equations(pages: list, file_path: Path) -> list:
 
 
 async def process_document(document_id: UUID, file_path: Path, pool: asyncpg.Pool) -> None:
-    try:
-        await pool.execute(
-            "UPDATE documents SET processing_status = 'processing' WHERE document_id = $1",
-            document_id,
-        )
+    """Run the OCR/chunk/embed/index pipeline for an already-claimed document.
 
+    The caller (the job queue in src.db / src.api.routes) is responsible for
+    claiming the document (status -> 'processing', lease + attempts set)
+    before calling this, and for recording the terminal outcome via
+    complete_document/fail_document around this call.
+    """
+    try:
         from src.ocr.extractor import extract_pdf
         from src.ocr.structurer import structure_pages
 
@@ -230,32 +274,37 @@ async def process_document(document_id: UUID, file_path: Path, pool: asyncpg.Poo
         from src.indexing.indexer import index_chunks
 
         chunks = await chunk_document(document_id, all_blocks)
-        if chunks:
-            embedder = get_embedder()
-            texts = [c.content for c in chunks]
-            loop = asyncio.get_running_loop()
-            embeddings = await loop.run_in_executor(
-                thread_pool,
-                embedder.embed_texts_sync,
-                texts,
-            )
-            for i, chunk in enumerate(chunks):
-                chunks[i] = chunk.model_copy(update={"embedding": embeddings[i]})
-            await index_chunks(chunks, pool)
+        if not chunks:
+            # Content blocks existed but none survived chunking (e.g. every
+            # block was whitespace/noise) — same "nothing retrievable" failure
+            # as the all_blocks check above, just caught one stage later.
+            raise ValueError("Document produced zero searchable chunks after chunking")
 
-        await pool.execute(
-            "UPDATE documents SET processing_status = 'completed' WHERE document_id = $1",
-            document_id,
+        embedder = get_embedder()
+        texts = [c.content for c in chunks]
+        loop = asyncio.get_running_loop()
+        embeddings = await loop.run_in_executor(
+            thread_pool,
+            embedder.embed_texts_sync,
+            texts,
         )
+        for i, chunk in enumerate(chunks):
+            chunks[i] = chunk.model_copy(update={"embedding": embeddings[i]})
+        indexed = await index_chunks(chunks, pool)
+        if indexed == 0:
+            raise ValueError("Document produced zero indexed chunks")
+
+        from src.db import complete_document
+
+        await complete_document(pool, document_id)
         logger.info("Document %s processed successfully", document_id)
 
     except Exception as exc:
         logger.exception("Document %s processing failed", document_id)
-        await pool.execute(
-            "UPDATE documents SET processing_status = 'failed', error_message = $1 WHERE document_id = $2",
-            str(exc)[:500],
-            document_id,
-        )
+
+        from src.db import fail_document
+
+        await fail_document(pool, document_id, str(exc))
         await pool.execute("DELETE FROM content_blocks WHERE document_id = $1", document_id)
         await pool.execute("DELETE FROM pages WHERE document_id = $1", document_id)
     finally:

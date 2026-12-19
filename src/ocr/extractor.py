@@ -53,21 +53,20 @@ _surya_models: dict | None = None
 
 
 def _get_surya_models() -> dict | None:
+    """Loads surya's detection + recognition predictors (the current
+    predictor-based API, surya-ocr>=0.14 — see requirements.txt). Cached as a
+    process-global since each predictor loads a model worth several hundred
+    MB; see process_pool's single-worker sizing rationale above."""
     global _surya_models
     if _surya_models is not None:
         return _surya_models
     try:
-        from surya.model.detection.model import load_model as load_det_model
-        from surya.model.detection.processor import load_processor as load_det_proc
-        from surya.model.recognition.model import load_model as load_rec_model
-        from surya.model.recognition.processor import load_processor as load_rec_proc
-        from surya.ocr import run_ocr  # noqa: F401
+        from surya.detection import DetectionPredictor
+        from surya.recognition import RecognitionPredictor
 
         _surya_models = {
-            "det_model": load_det_model(),
-            "det_proc": load_det_proc(),
-            "rec_model": load_rec_model(),
-            "rec_proc": load_rec_proc(),
+            "det_predictor": DetectionPredictor(),
+            "rec_predictor": RecognitionPredictor(),
         }
         return _surya_models
     except ImportError:
@@ -86,8 +85,6 @@ def _extract_surya_page(page: fitz.Page, page_num: int) -> RawPage:
             ocr_engine=OcrEngine.SURYA,
         )
 
-    from surya.ocr import run_ocr
-
     pix = page.get_pixmap(dpi=300)
     from PIL import Image
 
@@ -98,21 +95,17 @@ def _extract_surya_page(page: fitz.Page, page_num: int) -> RawPage:
     img_array = preprocess_for_ocr(np.array(img))
     img = Image.fromarray(img_array)
 
-    langs = [lang.strip() for lang in settings.OCR_LANGUAGES.split(",") if lang.strip()] or ["en"]
-    results = run_ocr(
-        [img],
-        [langs],
-        models["det_model"],
-        models["det_proc"],
-        models["rec_model"],
-        models["rec_proc"],
-    )
+    # Current surya-ocr recognition is multilingual/script-auto-detecting and
+    # takes no language list (unlike the older run_ocr(images, langs, ...)
+    # functional API this used to call).
+    predictions = models["rec_predictor"]([img], det_predictor=models["det_predictor"])
+    result = predictions[0]
 
     bboxes: list[BoundingBox] = []
     text_parts: list[str] = []
     confidences: list[float] = []
 
-    for line in results[0].text_lines:
+    for line in result.text_lines:
         text_parts.append(line.text)
         bbox = line.bbox
         bboxes.append(
@@ -124,7 +117,7 @@ def _extract_surya_page(page: fitz.Page, page_num: int) -> RawPage:
                 text=line.text,
             )
         )
-        confidences.append(line.confidence)
+        confidences.append(line.confidence or 0.0)
 
     avg_confidence = sum(confidences) / len(confidences) if confidences else 0.0
 
@@ -202,14 +195,10 @@ def extract_pdf_sync(file_path: Path, document_id: UUID) -> list[RawPage]:
 
 
 async def extract_pdf(file_path: Path, document_id: UUID) -> list[RawPage]:
-    import asyncio
-
     from src.api.deps import process_pool
 
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(
-        process_pool,
+    return await process_pool.run(
         extract_pdf_sync,
-        file_path,
-        document_id,
+        (file_path, document_id),
+        timeout=settings.DOCUMENT_PROCESSING_TIMEOUT_SECONDS,
     )

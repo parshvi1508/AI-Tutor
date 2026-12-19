@@ -56,7 +56,7 @@ async def _semantic_search(
         SELECT chunk_id, content, source_pages, parent_heading, token_count,
                1 - (embedding <=> $1::vector) AS semantic_score
         FROM chunks
-        WHERE document_id = $2
+        WHERE document_id = $2 AND embedding IS NOT NULL
         ORDER BY embedding <=> $1::vector
         LIMIT $3
         """,

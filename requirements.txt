@@ -8,7 +8,7 @@ openai
 sentence-transformers
 tiktoken
 PyMuPDF
-surya-ocr
+surya-ocr>=0.14.0,<0.15.0  # pinned: code targets the detection/recognition predictor API (verified against 0.14.6)
 faster-whisper
 kokoro-onnx
 pgvector
@@ -20,7 +20,7 @@ passlib[bcrypt]
 gunicorn
 structlog
 prometheus-client
-prometheus-fastapi-instrumentator
+prometheus-fastapi-instrumentator>=8.0.0
 opentelemetry-api
 opentelemetry-sdk
 opentelemetry-instrumentation-fastapi

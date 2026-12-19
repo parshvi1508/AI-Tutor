@@ -14,6 +14,7 @@ os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 os.environ.setdefault("LLM_API_KEY", "test-key")
 os.environ.setdefault("LLM_BASE_URL", "http://localhost:11434/v1")
 os.environ.setdefault("PROCESS_DOCUMENT_INLINE", "true")
+os.environ.setdefault("JWT_SECRET", "test-only-secret-not-for-any-real-deployment-012345")
 
 
 @pytest.fixture

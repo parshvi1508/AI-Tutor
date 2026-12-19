@@ -1,5 +1,6 @@
 import logging
 from pathlib import Path
+from uuid import UUID
 
 import asyncpg
 
@@ -82,53 +83,132 @@ async def run_migrations(pool: asyncpg.Pool) -> None:
             await conn.execute("SELECT pg_advisory_unlock($1)", _MIGRATION_LOCK_KEY)
 
 
-async def reset_stale_processing(pool: asyncpg.Pool) -> list[dict]:
-    """Reset documents stuck in 'processing' state (crash recovery per ADR-005).
+# ── Persistent job queue ────────────────────────────────────────────────
+#
+# `documents` IS the job table: one document row is one processing job, so a
+# separate queue table would just duplicate it. A job is claimable when it's
+# freshly 'pending', or 'processing' with a lapsed lease (the worker that
+# claimed it crashed or was killed without finishing). worker_id + an
+# expiring lease let any number of workers/instances claim and recover jobs
+# safely (FOR UPDATE SKIP LOCKED means two pollers racing never both win the
+# same row); attempts/max_attempts bound retries so a job that fails
+# repeatedly settles into 'failed' instead of being retried forever.
 
-    Only resets the row; the caller is responsible for actually requeuing the
-    work (see recover_pending_documents), since this function has no access
-    to the original PDF.
+DEFAULT_LEASE_SECONDS = 600
+
+_CLAIMABLE_WHERE = """
+    attempts < max_attempts
+    AND (
+        processing_status = 'pending'
+        OR (processing_status = 'processing' AND lease_expires_at < now())
+    )
+"""
+
+
+async def claim_document(
+    pool: asyncpg.Pool,
+    document_id: UUID,
+    worker_id: str,
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
+) -> bool:
+    """Atomically claim one specific document, if it is currently claimable.
+
+    Used right after a fresh upload (claim the row this request just
+    inserted) and by inline/dev-mode processing. Returns whether the claim
+    succeeded.
     """
-    rows = await pool.fetch("""
-        UPDATE documents SET processing_status = 'pending'
-        WHERE processing_status = 'processing'
-        RETURNING document_id, filename
-    """)
-    if rows:
-        logger.warning("Reset %d stale processing documents to pending", len(rows))
-    return [{"document_id": r["document_id"], "filename": r["filename"]} for r in rows]
+    row = await pool.fetchrow(
+        f"""
+        UPDATE documents
+        SET processing_status = 'processing',
+            worker_id = $1,
+            lease_expires_at = now() + ($2 || ' seconds')::interval,
+            attempts = attempts + 1
+        WHERE document_id = $3 AND ({_CLAIMABLE_WHERE})
+        RETURNING document_id
+        """,
+        worker_id,
+        str(lease_seconds),
+        document_id,
+    )
+    return row is not None
 
 
-async def recover_pending_documents(pool: asyncpg.Pool) -> list[dict]:
-    """Find documents left in 'pending' at startup (freshly reset by
-    reset_stale_processing, or never scheduled before a crash) and return the
-    ones whose preserved PDF still exists on disk, so the caller can
-    re-schedule processing. Any pending document whose PDF is gone is marked
-    'failed' here instead of being silently abandoned forever."""
-    from pathlib import Path
+async def claim_next_document(
+    pool: asyncpg.Pool,
+    worker_id: str,
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
+) -> UUID | None:
+    """Atomically claim the oldest claimable document for the background
+    poller. Returns its document_id, or None if nothing is claimable."""
+    row = await pool.fetchrow(
+        f"""
+        WITH next_job AS (
+            SELECT document_id FROM documents
+            WHERE {_CLAIMABLE_WHERE}
+            ORDER BY upload_timestamp ASC
+            FOR UPDATE SKIP LOCKED
+            LIMIT 1
+        )
+        UPDATE documents d
+        SET processing_status = 'processing',
+            worker_id = $1,
+            lease_expires_at = now() + ($2 || ' seconds')::interval,
+            attempts = d.attempts + 1
+        FROM next_job
+        WHERE d.document_id = next_job.document_id
+        RETURNING d.document_id
+        """,
+        worker_id,
+        str(lease_seconds),
+    )
+    return row["document_id"] if row else None
 
-    from src.config import settings
 
-    rows = await pool.fetch("""
-        SELECT document_id, filename FROM documents
-        WHERE processing_status = 'pending'
-        ORDER BY upload_timestamp ASC
-    """)
+async def heartbeat_document(
+    pool: asyncpg.Pool,
+    document_id: UUID,
+    worker_id: str,
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
+) -> None:
+    """Extend a held lease while processing is still actively under way, so
+    the poller doesn't mistake a long-running job for an abandoned one."""
+    await pool.execute(
+        """
+        UPDATE documents SET lease_expires_at = now() + ($1 || ' seconds')::interval
+        WHERE document_id = $2 AND worker_id = $3 AND processing_status = 'processing'
+        """,
+        str(lease_seconds),
+        document_id,
+        worker_id,
+    )
 
-    recoverable: list[dict] = []
-    for row in rows:
-        pdf_path = Path(settings.PDF_STORAGE_DIR) / f"{row['document_id']}.pdf"
-        if pdf_path.is_file():
-            recoverable.append({"document_id": row["document_id"], "pdf_path": pdf_path})
-        else:
-            await pool.execute(
-                """
-                UPDATE documents SET processing_status = 'failed',
-                       error_message = 'Original PDF unavailable after restart; please re-upload'
-                WHERE document_id = $1
-                """,
-                row["document_id"],
-            )
-    if recoverable:
-        logger.warning("Recovering %d pending documents from disk", len(recoverable))
-    return recoverable
+
+async def complete_document(pool: asyncpg.Pool, document_id: UUID) -> None:
+    await pool.execute(
+        """
+        UPDATE documents
+        SET processing_status = 'completed', worker_id = NULL, lease_expires_at = NULL
+        WHERE document_id = $1
+        """,
+        document_id,
+    )
+
+
+async def fail_document(pool: asyncpg.Pool, document_id: UUID, error: str, *, permanent: bool = False) -> None:
+    """Mark a job failed. Unless `permanent` (an unrecoverable condition,
+    e.g. the source PDF is gone) or retries are exhausted, leaves it as
+    'pending' so the poller retries it on a later pass."""
+    row = await pool.fetchrow("SELECT attempts, max_attempts FROM documents WHERE document_id = $1", document_id)
+    exhausted = permanent or row is None or row["attempts"] >= row["max_attempts"]
+    next_status = "failed" if exhausted else "pending"
+    await pool.execute(
+        """
+        UPDATE documents
+        SET processing_status = $1, error_message = $2, worker_id = NULL, lease_expires_at = NULL
+        WHERE document_id = $3
+        """,
+        next_status,
+        error[:500],
+        document_id,
+    )
