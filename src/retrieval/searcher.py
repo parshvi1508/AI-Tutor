@@ -199,8 +199,13 @@ async def retrieve_for_query(
             results_per_sub = await asyncio.gather(
                 *(
                     hybrid_search(
-                        sq, document_id, pool, embedder, top_k,
-                        settings.MULTI_HOP_TOKEN_BUDGET, cross_encoder,
+                        sq,
+                        document_id,
+                        pool,
+                        embedder,
+                        top_k,
+                        settings.MULTI_HOP_TOKEN_BUDGET,
+                        cross_encoder,
                     )
                     for sq in subqueries
                 )
@@ -221,12 +226,15 @@ async def retrieve_for_query(
             from src.api.deps import thread_pool
 
             loop = asyncio.get_running_loop()
-            hyde_embedding = await loop.run_in_executor(
-                thread_pool, embedder.embed_query_sync, hyde_passage
-            )
+            hyde_embedding = await loop.run_in_executor(thread_pool, embedder.embed_query_sync, hyde_passage)
             return await hybrid_search(
-                query, document_id, pool, embedder, top_k,
-                cross_encoder=cross_encoder, query_embedding_override=hyde_embedding,
+                query,
+                document_id,
+                pool,
+                embedder,
+                top_k,
+                cross_encoder=cross_encoder,
+                query_embedding_override=hyde_embedding,
             )
 
     return await hybrid_search(query, document_id, pool, embedder, top_k, cross_encoder=cross_encoder)

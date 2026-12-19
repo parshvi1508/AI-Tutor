@@ -93,7 +93,5 @@ def enrich_equations_sync(pages: list[Page], file_path: Path) -> list[Page]:
                 continue
             latex = extract_latex_for_bbox_sync(file_path, page.page_number, bbox)
             if latex:
-                page.content_blocks[i] = block.model_copy(
-                    update={"content": f"{block.content}\n[LaTeX: {latex}]"}
-                )
+                page.content_blocks[i] = block.model_copy(update={"content": f"{block.content}\n[LaTeX: {latex}]"})
     return pages

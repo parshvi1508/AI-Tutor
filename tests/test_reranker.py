@@ -53,9 +53,7 @@ def _reranker_with_fake_model(scores_by_content: dict[str, float]) -> CrossEncod
 class TestCrossEncoderReranker:
     def test_reorders_by_relevance_score(self):
         results = [_result("irrelevant passage"), _result("highly relevant passage")]
-        reranker = _reranker_with_fake_model(
-            {"irrelevant passage": 0.1, "highly relevant passage": 0.95}
-        )
+        reranker = _reranker_with_fake_model({"irrelevant passage": 0.1, "highly relevant passage": 0.95})
 
         ranked = reranker.rerank_sync("query", results, top_k=10)
 

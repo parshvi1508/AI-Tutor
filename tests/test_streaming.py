@@ -90,7 +90,7 @@ def _parse_sse_events(raw: str) -> list[tuple[str, dict]]:
         lines = block.splitlines()
         event_line = next(ln for ln in lines if ln.startswith("event: "))
         data_line = next(ln for ln in lines if ln.startswith("data: "))
-        events.append((event_line[len("event: "):], json.loads(data_line[len("data: "):])))
+        events.append((event_line[len("event: ") :], json.loads(data_line[len("data: ") :])))
     return events
 
 
@@ -102,7 +102,7 @@ class TestSSEFormat:
     def test_sse_data_is_valid_json(self):
         raw = _sse("done", {"tokens_used": {"prompt": 1, "completion": 2}})
         data_line = raw.splitlines()[1]
-        parsed = json.loads(data_line[len("data: "):])
+        parsed = json.loads(data_line[len("data: ") :])
         assert parsed == {"tokens_used": {"prompt": 1, "completion": 2}}
 
 

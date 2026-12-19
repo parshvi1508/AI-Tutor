@@ -451,7 +451,12 @@ async def query_textbook(request: Request, body: QueryRequest):
     cross_encoder = get_cross_encoder()
     llm_client = get_llm_client()
     chunks = await retrieve_for_query(
-        retrieval_query, body.document_id, pool, embedder, llm_client, body.top_k,
+        retrieval_query,
+        body.document_id,
+        pool,
+        embedder,
+        llm_client,
+        body.top_k,
         cross_encoder=cross_encoder,
     )
 
@@ -542,7 +547,12 @@ async def query_stream(request: Request, body: QueryRequest):
         yield "event: retrieval_start\ndata: {}\n\n"
 
         chunks = await retrieve_for_query(
-            retrieval_query, body.document_id, pool, embedder, llm_client_for_retrieval, body.top_k,
+            retrieval_query,
+            body.document_id,
+            pool,
+            embedder,
+            llm_client_for_retrieval,
+            body.top_k,
             cross_encoder=cross_encoder,
         )
 

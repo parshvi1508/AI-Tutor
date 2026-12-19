@@ -62,10 +62,8 @@ data/pdfs/
 # Docker
 docker-compose.override.yml
 
-# Node (frontend dev if React app added later)
+# Node (frontend-react)
 node_modules/
-frontend/dist/
-frontend/build/
 .parcel-cache/
 
 # Personal / session files
