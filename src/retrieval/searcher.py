@@ -42,6 +42,8 @@ class RetrievalResult:
     rrf_score: float
     token_count: int
     cross_encoder_score: float = 0.0
+    ocr_confidence: float | None = None
+    retrieval_strategy: str = "hybrid"
 
 
 def _normalize_query(query: str) -> str:
@@ -56,11 +58,15 @@ async def _semantic_search(
 ) -> list[RetrievalResult]:
     rows = await pool.fetch(
         """
-        SELECT chunk_id, content, source_pages, parent_heading, token_count,
-               1 - (embedding <=> $1::vector) AS semantic_score
-        FROM chunks
-        WHERE document_id = $2 AND embedding IS NOT NULL
-        ORDER BY embedding <=> $1::vector
+        SELECT c.chunk_id, c.content, c.source_pages, c.parent_heading, c.token_count,
+               1 - (c.embedding <=> $1::vector) AS semantic_score,
+               (SELECT MIN(p.ocr_confidence)
+                FROM pages p
+                WHERE p.document_id = c.document_id
+                  AND p.page_number = ANY(c.source_pages)) AS min_ocr_confidence
+        FROM chunks c
+        WHERE c.document_id = $2 AND c.embedding IS NOT NULL
+        ORDER BY c.embedding <=> $1::vector
         LIMIT $3
         """,
         str(query_embedding),
@@ -77,6 +83,7 @@ async def _semantic_search(
             keyword_score=0.0,
             rrf_score=0.0,
             token_count=row["token_count"],
+            ocr_confidence=float(row["min_ocr_confidence"]) if row["min_ocr_confidence"] is not None else None,
         )
         for row in rows
     ]
@@ -93,11 +100,15 @@ async def _keyword_search(
         WITH q AS (
             SELECT websearch_to_tsquery('english', $1) AS tsq
         )
-        SELECT chunk_id, content, source_pages, parent_heading, token_count,
-               ts_rank(tsvector_content, q.tsq) AS keyword_score
-        FROM chunks, q
-        WHERE document_id = $2
-          AND tsvector_content @@ q.tsq
+        SELECT c.chunk_id, c.content, c.source_pages, c.parent_heading, c.token_count,
+               ts_rank(c.tsvector_content, q.tsq) AS keyword_score,
+               (SELECT MIN(p.ocr_confidence)
+                FROM pages p
+                WHERE p.document_id = c.document_id
+                  AND p.page_number = ANY(c.source_pages)) AS min_ocr_confidence
+        FROM chunks c, q
+        WHERE c.document_id = $2
+          AND c.tsvector_content @@ q.tsq
         ORDER BY keyword_score DESC
         LIMIT $3
         """,
@@ -115,6 +126,7 @@ async def _keyword_search(
             keyword_score=float(row["keyword_score"]),
             rrf_score=0.0,
             token_count=row["token_count"],
+            ocr_confidence=float(row["min_ocr_confidence"]) if row["min_ocr_confidence"] is not None else None,
         )
         for row in rows
     ]
@@ -216,9 +228,12 @@ async def retrieve_for_query(
     on top of plain hybrid_search, per spec sections 4.2 and 4.3."""
     import asyncio
 
+    strategy = "hybrid"
+
     if llm_client is not None and is_multi_hop(query):
         subqueries = await split_subqueries(query, llm_client)
         if len(subqueries) > 1:
+            strategy = "multi_hop"
             results_per_sub = await asyncio.gather(
                 *(
                     hybrid_search(
@@ -241,23 +256,25 @@ async def retrieve_for_query(
                     if existing is None or _result_score(r) > _result_score(existing):
                         merged[key] = r
             deduped = sorted(merged.values(), key=lambda r: -_result_score(r))
-            return enforce_token_budget(deduped, settings.MULTI_HOP_TOKEN_BUDGET)
+            results = enforce_token_budget(deduped, settings.MULTI_HOP_TOKEN_BUDGET)
+            for r in results:
+                r.retrieval_strategy = strategy
+            return results
 
     if llm_client is not None and settings.HYDE_ENABLED and is_vague_query(query):
         hyde_passage = await generate_hyde_passage(query, llm_client)
         if hyde_passage:
             from src.api.deps import thread_pool
 
+            strategy = "hyde"
             loop = asyncio.get_running_loop()
             try:
                 hyde_embedding = await loop.run_in_executor(thread_pool, embedder.embed_query_sync, hyde_passage)
             except Exception:
-                # Fall through to plain hybrid_search below, which embeds the
-                # query itself and degrades to keyword-only on its own if
-                # that also fails.
                 logger.exception("HyDE embedding failed; falling back to plain hybrid search")
+                strategy = "hybrid"
             else:
-                return await hybrid_search(
+                results = await hybrid_search(
                     query,
                     document_id,
                     pool,
@@ -266,5 +283,11 @@ async def retrieve_for_query(
                     cross_encoder=cross_encoder,
                     query_embedding_override=hyde_embedding,
                 )
+                for r in results:
+                    r.retrieval_strategy = strategy
+                return results
 
-    return await hybrid_search(query, document_id, pool, embedder, top_k, cross_encoder=cross_encoder)
+    results = await hybrid_search(query, document_id, pool, embedder, top_k, cross_encoder=cross_encoder)
+    for r in results:
+        r.retrieval_strategy = strategy
+    return results

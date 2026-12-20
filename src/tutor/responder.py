@@ -34,8 +34,9 @@ async def generate_response(
     llm_client: AsyncOpenAI,
     history: list[dict[str, str]] | None = None,
     learning_level: str | None = None,
+    mode: str | None = None,
 ) -> QueryResponse:
-    messages, prompt_tokens = build_prompt(query, chunks, history=history, learning_level=learning_level)
+    messages, prompt_tokens = build_prompt(query, chunks, history=history, learning_level=learning_level, mode=mode)
 
     from src.observability.tracing import get_tracer
 
@@ -115,6 +116,15 @@ def finalize_response(response_text: str, chunks: list[RetrievalResult], tokens_
 
     retrieval_scores = [RetrievalScore(chunk_id=c.chunk_id, rrf_score=c.rrf_score) for c in chunks]
 
+    ocr_warnings: list[str] = []
+    LOW_OCR = 0.6
+    for c in chunks:
+        if c.ocr_confidence is not None and c.ocr_confidence < LOW_OCR:
+            pages_str = ", ".join(str(p) for p in c.source_pages)
+            ocr_warnings.append(f"Pages {pages_str}: OCR confidence {c.ocr_confidence:.0%} — text may contain errors")
+
+    strategy = chunks[0].retrieval_strategy if chunks else "hybrid"
+
     parsed = _parse_structured_response(response_text)
 
     if insufficient:
@@ -138,6 +148,9 @@ def finalize_response(response_text: str, chunks: list[RetrievalResult], tokens_
         insufficient_evidence=insufficient,
         tokens_used=tokens_used,
         retrieval_scores=retrieval_scores,
+        retrieval_strategy=strategy,
+        ocr_confidence_warnings=ocr_warnings,
+        claim_verifications=grounding.claim_verifications,
     )
 
 

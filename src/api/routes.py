@@ -51,6 +51,26 @@ from src.voice.fallback import voice_response
 
 logger = logging.getLogger(__name__)
 
+
+def _image_to_pdf(image_bytes: bytes, ext: str) -> bytes:
+    """Wraps a single image (JPG/PNG/TIFF) into a one-page PDF so the
+    existing OCR pipeline (which expects a PDF) handles it unchanged."""
+    import fitz
+
+    doc = fitz.open()
+    try:
+        img_doc = fitz.open(stream=image_bytes, filetype=ext.lstrip("."))
+        for _i in range(len(img_doc)):
+            pdfbytes = img_doc.convert_to_pdf()
+            img_pdf = fitz.open("pdf", pdfbytes)
+            doc.insert_pdf(img_pdf)
+            img_pdf.close()
+            break
+        return doc.tobytes()
+    finally:
+        doc.close()
+
+
 app = FastAPI(title="AI Tutor", version="1.0.0")
 
 origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
@@ -493,8 +513,24 @@ async def upload_document(
             status_code=429,
         )
 
-    if not file.filename or not file.filename.lower().endswith(".pdf"):
-        return JSONResponse({"error": "invalid_file", "message": "File must be a PDF"}, status_code=400)
+    ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".tiff", ".tif"}
+    MAGIC_SIGNATURES = {
+        b"%PDF-": ".pdf",
+        b"\xff\xd8\xff": ".jpg",
+        b"\x89PNG\r\n\x1a\n": ".png",
+        b"II*\x00": ".tiff",
+        b"MM\x00*": ".tiff",
+    }
+
+    ext = Path(file.filename or "").suffix.lower() if file.filename else ""
+    if ext not in ALLOWED_EXTENSIONS:
+        return JSONResponse(
+            {
+                "error": "invalid_file",
+                "message": f"Supported formats: {', '.join(sorted(ALLOWED_EXTENSIONS))}",
+            },
+            status_code=400,
+        )
 
     content = await file.read()
     if len(content) > settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024:
@@ -503,12 +539,20 @@ async def upload_document(
             status_code=400,
         )
 
-    # The filename check above only looks at the extension -- any file
-    # renamed to .pdf would otherwise pass straight through to storage, a DB
-    # row, and the OCR pipeline before failing deep inside it. A real PDF's
-    # bytes always start with this magic; this rejects non-PDFs immediately.
-    if not content.startswith(b"%PDF-"):
-        return JSONResponse({"error": "invalid_file", "message": "File is not a valid PDF"}, status_code=400)
+    detected_type = None
+    for magic, ftype in MAGIC_SIGNATURES.items():
+        if content.startswith(magic):
+            detected_type = ftype
+            break
+    if detected_type is None:
+        return JSONResponse(
+            {"error": "invalid_file", "message": "File content does not match a supported format"}, status_code=400
+        )
+
+    is_image = ext in {".jpg", ".jpeg", ".png", ".tiff", ".tif"}
+
+    if is_image:
+        content = _image_to_pdf(content, ext)
 
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
     tmp.write(content)
@@ -846,7 +890,9 @@ async def query_textbook(request: Request, body: QueryRequest):
 
     try:
         llm_client = get_llm_client()
-        response = await generate_response(body.query, chunks, llm_client, history, learning_level=body.learning_level)
+        response = await generate_response(
+            body.query, chunks, llm_client, history, learning_level=body.learning_level, mode=body.mode
+        )
         resp_dict = response.model_dump()
 
         if body.session_id:
@@ -862,6 +908,72 @@ async def query_textbook(request: Request, body: QueryRequest):
         return JSONResponse(
             {"error": "llm_unavailable", "message": "LLM service temporarily unavailable"}, status_code=503
         )
+
+
+# ── XAI Inspection ────────────────────────────────────────
+
+
+@v1.post("/query/inspect")
+async def query_inspect(request: Request, body: QueryRequest):
+    """Returns retrieval scores, OCR confidence warnings, claim verifications,
+    and strategy selection rationale for a query -- the XAI inspection panel."""
+    pool = await get_read_pool()
+
+    user = require_auth(request)
+    if isinstance(user, JSONResponse):
+        return user
+
+    doc = await pool.fetchrow(
+        "SELECT processing_status, owner_id FROM documents WHERE document_id = $1",
+        body.document_id,
+    )
+    if not doc or doc["processing_status"] != "completed":
+        return JSONResponse(
+            {"error": "document_not_found", "message": "Document not found or not processed"}, status_code=404
+        )
+    if doc["owner_id"] and doc["owner_id"] != user.user_id:
+        return JSONResponse({"error": "forbidden", "message": "Not your document"}, status_code=403)
+
+    from src.retrieval.searcher import retrieve_for_query
+
+    embedder = get_embedder()
+    cross_encoder = get_cross_encoder()
+    llm_client = get_llm_client()
+    chunks = await retrieve_for_query(
+        body.query, body.document_id, pool, embedder, llm_client, body.top_k, cross_encoder=cross_encoder
+    )
+
+    from src.models.query import RetrievalScore
+
+    scores = [RetrievalScore(chunk_id=c.chunk_id, rrf_score=c.rrf_score) for c in chunks]
+    ocr_warnings: list[str] = []
+    for c in chunks:
+        if c.ocr_confidence is not None and c.ocr_confidence < 0.6:
+            pages_str = ", ".join(str(p) for p in c.source_pages)
+            ocr_warnings.append(f"Pages {pages_str}: OCR confidence {c.ocr_confidence:.0%}")
+
+    strategy = chunks[0].retrieval_strategy if chunks else "hybrid"
+
+    return {
+        "retrieval_strategy": strategy,
+        "retrieval_scores": [s.model_dump() for s in scores],
+        "ocr_confidence_warnings": ocr_warnings,
+        "chunks_inspected": len(chunks),
+        "source_evidence": [
+            {
+                "chunk_id": str(c.chunk_id),
+                "pages": c.source_pages,
+                "heading": c.parent_heading,
+                "semantic_score": round(c.semantic_score, 4),
+                "keyword_score": round(c.keyword_score, 4),
+                "rrf_score": round(c.rrf_score, 4),
+                "cross_encoder_score": round(c.cross_encoder_score, 4),
+                "ocr_confidence": round(c.ocr_confidence, 2) if c.ocr_confidence is not None else None,
+                "content_preview": c.content[:200],
+            }
+            for c in chunks
+        ],
+    }
 
 
 # ── Streaming Query ────────────────────────────────────────

@@ -80,9 +80,12 @@ class TextToSpeech:
     ):
         self._voice = voice
         self._files = (model_path, voices_path)
+        self._use_remote = bool(settings.TTS_SERVICE_URL)
 
     @property
     def available(self) -> bool:
+        if self._use_remote:
+            return True
         try:
             voice_runtime.call("tts", _load_kokoro, self._files, SEGMENT_TIMEOUT)
             return True
@@ -96,6 +99,9 @@ class TextToSpeech:
         text = _strip_latex_for_speech(text)
         if len(text) > MAX_TEXT_LENGTH:
             text = text[:MAX_TEXT_LENGTH] + "..."
+
+        if self._use_remote:
+            return await self._synthesize_remote(text)
 
         parts = []
         try:
@@ -115,6 +121,37 @@ class TextToSpeech:
         return await asyncio.get_running_loop().run_in_executor(
             thread_pool, voice_runtime.call, "tts", _synthesize_in_worker, args, SEGMENT_TIMEOUT
         )
+
+    async def _synthesize_remote(self, text: str) -> TTSResult | None:
+        import httpx
+
+        headers: dict[str, str] = {}
+        if settings.TTS_SERVICE_API_KEY:
+            headers["Authorization"] = f"Bearer {settings.TTS_SERVICE_API_KEY}"
+
+        try:
+            async with httpx.AsyncClient(timeout=SEGMENT_TIMEOUT * 2) as client:
+                response = await client.post(
+                    f"{settings.TTS_SERVICE_URL.rstrip('/')}/v1/synthesize",
+                    json={"text": text, "voice": self._voice, "speed": 1.0},
+                    headers=headers,
+                )
+            if response.status_code != 200:
+                logger.error("TTS service returned %d: %s", response.status_code, response.text[:200])
+                return None
+
+            duration = float(response.headers.get("X-Duration-Seconds", "0"))
+            sample_rate = int(response.headers.get("X-Sample-Rate", "24000"))
+
+            return TTSResult(
+                audio_bytes=response.content,
+                format="wav",
+                duration_seconds=duration,
+                sample_rate=sample_rate,
+            )
+        except Exception:
+            logger.exception("Remote TTS call failed")
+            return None
 
 
 def _join(parts: list[Any]) -> TTSResult:

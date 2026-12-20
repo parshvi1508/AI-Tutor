@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, Eye, EyeOff, MessageCircle, Mic, Search, Sparkles } from 'lucide-react'
+import { ArrowRight, BookOpen, Eye, EyeOff, MessageCircle, Mic, Sparkles } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import { Navigate } from 'react-router-dom'
 import { Brand } from '../components/Brand'
@@ -127,7 +127,7 @@ function AuthForm() {
   )
 }
 
-/* ── Scroll-based onboarding sections ────────────────────── */
+/* ── Scroll-driven cinematic onboarding ────────────────────── */
 
 interface Section {
   heading: string
@@ -166,66 +166,110 @@ const SECTIONS: Section[] = [
     video: '/media/onboarding-4.mp4',
     icon: <Mic aria-hidden className="size-6" />,
   },
-  {
-    heading: 'Evidence you can',
-    accent: 'trace.',
-    body: 'Every answer links back to your textbook pages. See the sources, verify the claims, build real understanding.',
-    video: '/media/onboarding-5.mp4',
-    icon: <Search aria-hidden className="size-6" />,
-  },
 ]
 
-function SectionVideo({ src }: { src: string }) {
-  const ref = useRef<HTMLVideoElement>(null)
+function ScrollDrivenOnboarding() {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const videoRefs = useRef<(HTMLVideoElement | null)[]>([])
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [progress, setProgress] = useState(0)
 
   useEffect(() => {
-    const video = ref.current
-    if (!video) return
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          video.currentTime = 0
-          video.play().catch(() => {})
+    const container = containerRef.current
+    if (!container) return
+
+    const handleScroll = () => {
+      const rect = container.getBoundingClientRect()
+      const totalHeight = container.scrollHeight - window.innerHeight
+      const scrolled = -rect.top
+      const pct = Math.max(0, Math.min(1, scrolled / totalHeight))
+      setProgress(pct)
+
+      const segmentSize = 1 / SECTIONS.length
+      const idx = Math.min(SECTIONS.length - 1, Math.floor(pct / segmentSize))
+      setActiveIndex(idx)
+
+      videoRefs.current.forEach((video, i) => {
+        if (!video) return
+        if (i === idx) {
+          if (video.paused) video.play().catch(() => {})
         } else {
-          video.pause()
+          if (!video.paused) video.pause()
         }
-      },
-      { threshold: 0.3 },
-    )
-    observer.observe(video)
-    return () => observer.disconnect()
+      })
+    }
+
+    window.addEventListener('scroll', handleScroll, { passive: true })
+    handleScroll()
+    return () => window.removeEventListener('scroll', handleScroll)
   }, [])
 
   return (
-    <video
-      ref={ref}
-      muted
-      loop
-      playsInline
-      preload="metadata"
-      src={src}
-      className="size-full rounded-3xl object-cover"
-    />
-  )
-}
+    <div ref={containerRef} style={{ height: `${(SECTIONS.length + 1) * 100}vh` }} className="relative">
+      <div className="sticky top-0 flex h-dvh items-center overflow-hidden">
+        <div className="mx-auto grid w-full max-w-6xl items-center gap-8 px-6 sm:px-10 lg:grid-cols-2 lg:gap-14">
+          {/* Video stage */}
+          <div className="relative mx-auto aspect-[4/3] w-full max-w-md overflow-hidden rounded-3xl shadow-lift lg:max-w-none">
+            {SECTIONS.map((section, i) => (
+              <div
+                key={i}
+                className="absolute inset-0 transition-opacity duration-700 ease-in-out"
+                style={{ opacity: i === activeIndex ? 1 : 0 }}
+              >
+                <video
+                  ref={(el) => { videoRefs.current[i] = el }}
+                  muted
+                  loop
+                  playsInline
+                  preload="metadata"
+                  src={section.video}
+                  className="size-full rounded-3xl object-cover"
+                />
+              </div>
+            ))}
+          </div>
 
-function OnboardingSection({ section, index }: { section: Section; index: number }) {
-  const isEven = index % 2 === 0
-  return (
-    <section className="mx-auto grid w-full max-w-6xl items-center gap-8 px-6 py-16 sm:px-10 lg:grid-cols-2 lg:gap-14">
-      <div className={`max-w-lg ${isEven ? '' : 'lg:order-2'}`}>
-        <span className="mb-4 inline-flex size-12 items-center justify-center rounded-2xl bg-violet/10 text-violet">
-          {section.icon}
-        </span>
-        <h2 className="font-display text-3xl leading-[1.1] sm:text-4xl xl:text-5xl">
-          {section.heading} <em className="text-violet">{section.accent}</em>
-        </h2>
-        <p className="mt-4 max-w-md text-lg leading-relaxed text-muted">{section.body}</p>
+          {/* Text content */}
+          <div className="relative max-w-lg">
+            {SECTIONS.map((section, i) => (
+              <div
+                key={i}
+                className="transition-all duration-500 ease-in-out"
+                style={{
+                  position: i === activeIndex ? 'relative' : 'absolute',
+                  opacity: i === activeIndex ? 1 : 0,
+                  transform: i === activeIndex ? 'translateY(0)' : i < activeIndex ? 'translateY(-20px)' : 'translateY(20px)',
+                  pointerEvents: i === activeIndex ? 'auto' : 'none',
+                }}
+              >
+                <span className="mb-4 inline-flex size-12 items-center justify-center rounded-2xl bg-violet/10 text-violet">
+                  {section.icon}
+                </span>
+                <h2 className="font-display text-3xl leading-[1.1] sm:text-4xl xl:text-5xl">
+                  {section.heading} <em className="text-violet">{section.accent}</em>
+                </h2>
+                <p className="mt-4 max-w-md text-lg leading-relaxed text-muted">{section.body}</p>
+              </div>
+            ))}
+
+            {/* Progress indicator */}
+            <div className="mt-8 flex items-center gap-2">
+              {SECTIONS.map((_, i) => (
+                <div
+                  key={i}
+                  className="rounded-full transition-all duration-300"
+                  style={{
+                    width: i === activeIndex ? 32 : 12,
+                    height: 12,
+                    backgroundColor: i === activeIndex ? '#5d45a3' : i < activeIndex ? '#b9a5ea' : 'rgba(93,69,163,0.2)',
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
       </div>
-      <div className={`relative mx-auto aspect-[4/3] w-full max-w-md overflow-hidden rounded-3xl shadow-lift lg:max-w-none ${isEven ? '' : 'lg:order-1'}`}>
-        <SectionVideo src={section.video} />
-      </div>
-    </section>
+    </div>
   )
 }
 
@@ -247,7 +291,7 @@ export function LoginPage() {
             preload="metadata"
             poster="/media/login.webp"
             src="/media/login.mp4"
-            className="pointer-events-none absolute inset-0 size-full object-cover opacity-[0.08]"
+            className="pointer-events-none absolute inset-0 size-full object-cover opacity-[0.22] translate-x-[8%]"
           />
           <div className="relative z-10">
             <Brand className="mb-8" />
@@ -273,12 +317,8 @@ export function LoginPage() {
         </div>
       </section>
 
-      {/* ── Scroll-based onboarding sections ── */}
-      <div className="divide-y divide-line/40">
-        {SECTIONS.map((section, i) => (
-          <OnboardingSection key={i} section={section} index={i} />
-        ))}
-      </div>
+      {/* ── Scroll-driven cinematic onboarding ── */}
+      <ScrollDrivenOnboarding />
 
       {/* ── Final CTA ── */}
       <section className="px-6 py-20 text-center sm:px-10">

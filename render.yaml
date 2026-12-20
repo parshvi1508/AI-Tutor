@@ -20,6 +20,20 @@ services:
       - key: DOCUMENT_PROCESSING_TIMEOUT_SECONDS
         value: "3600"
 
+  # Standalone Kokoro TTS service
+  - type: web
+    name: aitutor-tts-service
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./tts_service/Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: TTS_SERVICE_API_KEY
+        sync: false
+      - key: KOKORO_MODEL_DIR
+        value: /opt/models/kokoro
+
   # Separate embedding and reranking service
   - type: web
     name: aitutor-embedding-service

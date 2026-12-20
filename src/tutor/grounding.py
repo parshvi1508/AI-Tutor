@@ -99,12 +99,15 @@ _MIN_OVERLAP = 0.25
 
 
 def check_grounding(response: str, chunks: list[RetrievalResult]) -> GroundingResult:
+    from src.models.query import ClaimVerification
+
     all_pages: set[int] = set()
     for chunk in chunks:
         all_pages.update(chunk.source_pages)
 
     valid: list[Citation] = []
     invalid: list[Citation] = []
+    claim_verifications: list[ClaimVerification] = []
 
     for match in _PAGE_REF_PATTERN.finditer(response):
         page_num = int(match.group(1))
@@ -122,19 +125,48 @@ def check_grounding(response: str, chunks: list[RetrievalResult]) -> GroundingRe
             confidence=source_chunk.rrf_score if source_chunk else 0.0,
         )
 
+        claim = _claim_around_citation(response, match.start())
+
         if page_num not in all_pages or source_chunk is None:
             invalid.append(citation)
+            claim_verifications.append(
+                ClaimVerification(
+                    claim=claim,
+                    status="insufficient",
+                    page_numbers=[page_num],
+                    confidence=0.0,
+                )
+            )
         else:
-            claim = _claim_around_citation(response, match.start())
-            if _content_overlap(claim, source_chunk.content) >= _MIN_OVERLAP:
+            overlap = _content_overlap(claim, source_chunk.content)
+            if overlap >= _MIN_OVERLAP:
                 valid.append(citation)
+                claim_verifications.append(
+                    ClaimVerification(
+                        claim=claim,
+                        status="supported",
+                        evidence_text=source_chunk.content[:300],
+                        page_numbers=[page_num],
+                        confidence=overlap,
+                    )
+                )
             else:
                 invalid.append(citation)
+                claim_verifications.append(
+                    ClaimVerification(
+                        claim=claim,
+                        status="contradictory" if overlap < 0.1 else "insufficient",
+                        evidence_text=source_chunk.content[:300] if source_chunk else "",
+                        page_numbers=[page_num],
+                        confidence=overlap,
+                    )
+                )
 
     return GroundingResult(
         has_ungrounded_citations=len(invalid) > 0,
         valid_citations=valid,
         invalid_citations=invalid,
+        claim_verifications=claim_verifications,
     )
 
 

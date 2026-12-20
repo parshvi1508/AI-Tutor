@@ -88,5 +88,8 @@ class Settings(BaseSettings):
     OCR_SERVICE_URL: str = ""
     OCR_SERVICE_API_KEY: str = ""
 
+    TTS_SERVICE_URL: str = ""
+    TTS_SERVICE_API_KEY: str = ""
+
 
 settings = Settings()  # type: ignore[call-arg]

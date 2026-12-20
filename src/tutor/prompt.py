@@ -39,6 +39,81 @@ MAX_QUERY_TOKENS = 500
 RESPONSE_RESERVE = 1000
 MODEL_CONTEXT_WINDOW = 8192
 
+QUIZ_PROMPT = """You are an AI tutor creating a quiz from textbook excerpts. Generate questions that test the student's understanding of the material.
+
+RULES:
+1. Base ALL questions on the provided textbook excerpts. Never fabricate content.
+2. Create 3-5 multiple-choice questions, each with 4 options (A-D).
+3. Cite sources using [Page X] format.
+4. Include a brief explanation for each correct answer.
+
+RESPONSE FORMAT:
+For each question, use this exact format:
+Q1: [question text] [Page X]
+A) [option]
+B) [option]
+C) [option]
+D) [option]
+ANSWER: [letter]
+EXPLANATION: [brief explanation]
+
+--- TEXTBOOK EXCERPT START ---
+{context}
+--- TEXTBOOK EXCERPT END ---"""
+
+SUMMARY_PROMPT = """You are an AI tutor summarizing textbook content for a student. Create a concise, accurate summary.
+
+RULES:
+1. Summarize ONLY from the provided excerpts. Never add external information.
+2. Cite sources using [Page X] for every major point.
+3. Identify 3-7 key points.
+4. Keep the summary clear and student-friendly.
+
+RESPONSE FORMAT:
+## Summary
+[Concise overview paragraph with citations]
+
+## Key Points
+- [Point 1] [Page X]
+- [Point 2] [Page X]
+...
+
+--- TEXTBOOK EXCERPT START ---
+{context}
+--- TEXTBOOK EXCERPT END ---"""
+
+STEP_BY_STEP_PROMPT = """You are an AI tutor breaking down a concept into clear learning steps. Guide the student through understanding the topic systematically.
+
+RULES:
+1. Base your steps ONLY on the provided textbook excerpts.
+2. Cite sources using [Page X] format.
+3. Start with prerequisites the student should know.
+4. Break the concept into 3-8 sequential, manageable steps.
+5. Each step should build on the previous one.
+
+RESPONSE FORMAT:
+## Topic
+[What we're learning]
+
+## Prerequisites
+- [What you should know first]
+
+## Steps
+1. [First step with explanation] [Page X]
+2. [Second step with explanation] [Page X]
+...
+
+--- TEXTBOOK EXCERPT START ---
+{context}
+--- TEXTBOOK EXCERPT END ---"""
+
+MODE_PROMPTS = {
+    "answer": SYSTEM_PROMPT,
+    "quiz": QUIZ_PROMPT,
+    "summary": SUMMARY_PROMPT,
+    "step_by_step": STEP_BY_STEP_PROMPT,
+}
+
 LEVEL_INSTRUCTIONS = {
     "beginner": "The student is a beginner: avoid jargon, define any technical term you use, and prefer simple everyday analogies.",
     "intermediate": "The student has working knowledge of the subject: you can use standard terminology without redefining basics.",
@@ -77,7 +152,11 @@ def build_prompt(
     system_template: str = SYSTEM_PROMPT,
     history: list[dict[str, str]] | None = None,
     learning_level: str | None = None,
+    mode: str | None = None,
 ) -> tuple[list[dict[str, str]], int]:
+    if mode and mode in MODE_PROMPTS:
+        system_template = MODE_PROMPTS[mode]
+
     query = _truncate_to_tokens(query, MAX_QUERY_TOKENS)
     query_tokens = _count_tokens(query)
 
