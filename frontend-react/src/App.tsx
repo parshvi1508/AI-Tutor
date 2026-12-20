@@ -8,14 +8,16 @@ import { AuthProvider } from './lib/auth'
 import { DashboardPage } from './pages/DashboardPage'
 import { LearnPage } from './pages/LearnPage'
 import { LoginPage } from './pages/LoginPage'
-import { OnboardingPage, hasSeenOnboarding } from './pages/OnboardingPage'
+import { hasSeenOnboarding } from './pages/OnboardingPage'
 
 const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })))
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))
 const UploadPage = lazy(() => import('./pages/UploadPage').then((m) => ({ default: m.UploadPage })))
 
 function DashboardOrOnboarding() {
-  if (!hasSeenOnboarding()) return <Navigate to="/onboarding" replace />
+  if (!hasSeenOnboarding()) {
+    localStorage.setItem('onboarding_seen', '1')
+  }
   return <DashboardPage />
 }
 
@@ -25,14 +27,7 @@ export default function App() {
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
-          <Route
-            path="/onboarding"
-            element={
-              <RequireAuth>
-                <OnboardingPage />
-              </RequireAuth>
-            }
-          />
+          <Route path="/onboarding" element={<Navigate to="/login" replace />} />
           <Route
             element={
               <RequireAuth>

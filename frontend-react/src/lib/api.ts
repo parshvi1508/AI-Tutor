@@ -94,11 +94,16 @@ async function authFetch(path: string, init: RequestInit = {}, mayRefresh = true
   throw await toError(res)
 }
 
-async function authenticate(action: 'login' | 'register', email: string, password: string): Promise<AuthTokens> {
+async function authenticate(
+  action: 'login' | 'register',
+  email: string,
+  password: string,
+  extra?: Record<string, unknown>,
+): Promise<AuthTokens> {
   const res = await send(`/v1/auth/${action}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, ...extra }),
   })
   if (!res.ok) throw await toError(res)
   return res.json()
@@ -108,7 +113,8 @@ const json = async <T>(path: string, init?: RequestInit): Promise<T> => (await a
 
 export const api = {
   login: (email: string, password: string) => authenticate('login', email, password),
-  register: (email: string, password: string) => authenticate('register', email, password),
+  register: (email: string, password: string, acceptedTerms = true) =>
+    authenticate('register', email, password, { accepted_terms: acceptedTerms }),
   me: () => json<User>('/v1/auth/me'),
 
   listDocuments: async () => (await json<{ documents: Textbook[] }>('/v1/documents')).documents,

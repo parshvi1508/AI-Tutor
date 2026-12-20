@@ -4,7 +4,7 @@ import pytest
 async def _auth_headers(app_client, email: str) -> dict[str, str]:
     resp = await app_client.post(
         "/v1/auth/register",
-        json={"email": email, "password": "testpassword123"},
+        json={"email": email, "password": "testpassword123", "accepted_terms": True},
     )
     assert resp.status_code == 201, resp.text
     token = resp.json()["access_token"]
@@ -151,6 +151,7 @@ async def test_register_and_login(app_client):
         json={
             "email": "test@example.com",
             "password": "testpassword123",
+            "accepted_terms": True,
         },
     )
     assert resp.status_code == 201
@@ -187,6 +188,7 @@ async def test_login_wrong_password(app_client):
         json={
             "email": "wrong@example.com",
             "password": "testpassword123",
+            "accepted_terms": True,
         },
     )
     resp = await app_client.post(
@@ -212,6 +214,7 @@ async def test_duplicate_register(app_client):
         json={
             "email": "dup@example.com",
             "password": "testpassword123",
+            "accepted_terms": True,
         },
     )
     resp = await app_client.post(
@@ -219,6 +222,7 @@ async def test_duplicate_register(app_client):
         json={
             "email": "dup@example.com",
             "password": "testpassword123",
+            "accepted_terms": True,
         },
     )
     assert resp.status_code == 409
@@ -231,6 +235,7 @@ async def test_refresh_token(app_client):
         json={
             "email": "refresh@example.com",
             "password": "testpassword123",
+            "accepted_terms": True,
         },
     )
     refresh = resp.json()["refresh_token"]

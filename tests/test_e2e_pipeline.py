@@ -19,7 +19,7 @@ MAX_WAIT = 120.0
 async def _auth_headers(app_client, email: str) -> dict[str, str]:
     resp = await app_client.post(
         "/v1/auth/register",
-        json={"email": email, "password": "testpassword123"},
+        json={"email": email, "password": "testpassword123", "accepted_terms": True},
     )
     assert resp.status_code == 201, resp.text
     token = resp.json()["access_token"]
@@ -217,6 +217,7 @@ async def test_auth_protected_upload(app_client):
         json={
             "email": "e2e_owner@test.com",
             "password": "testpassword123",
+            "accepted_terms": True,
         },
     )
     assert resp.status_code == 201
