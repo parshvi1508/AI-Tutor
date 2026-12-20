@@ -96,6 +96,34 @@ def _warm_up() -> None:
         logger.warning("Warm-up failed; modules will load on first use", exc_info=True)
 
 
+async def _warm_up_remote_services() -> None:
+    """OCR, embedding and TTS each run as their own Render free-tier service
+    (see render.yaml), which spins down after inactivity and takes up to
+    ~60s to cold-start on its next request. Left alone, that cold start is
+    only ever discovered lazily, mid-pipeline: an upload wakes OCR, then only
+    once OCR finishes does it try embedding, then voice wakes TTS on its own
+    first use later -- three ~60s waits stacked one after another instead of
+    overlapping. Pinging every configured service's health check concurrently
+    here, as soon as this process itself is up, overlaps those cold starts
+    instead, regardless of what the first real request turns out to need."""
+    import httpx
+
+    targets = {
+        "OCR": settings.OCR_SERVICE_URL,
+        "embedding": settings.EMBEDDING_SERVICE_URL,
+        "TTS": settings.TTS_SERVICE_URL,
+    }
+
+    async def ping(name: str, url: str) -> None:
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                await client.get(f"{url.rstrip('/')}/health")
+        except Exception:
+            logger.warning("Warm-up ping to the %s service failed; it will cold-start on first use instead", name)
+
+    await asyncio.gather(*(ping(name, url) for name, url in targets.items() if url))
+
+
 @app.on_event("startup")
 async def startup():
     from src.observability.logging import setup_logging
@@ -113,6 +141,9 @@ async def startup():
     state.poller_task = asyncio.create_task(_job_poller(state.pool))
 
     threading.Thread(target=_warm_up, daemon=True).start()
+    warm_up_task = asyncio.create_task(_warm_up_remote_services())
+    state.background_tasks.add(warm_up_task)
+    warm_up_task.add_done_callback(state.background_tasks.discard)
 
     logger.info("Application started")
 

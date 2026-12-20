@@ -3,8 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Brand } from '../components/Brand'
 import { Button } from '../components/ui/Button'
-
 import { markSeen } from '../lib/onboarding'
+import { usePreferences } from '../lib/preferences'
 
 interface Slide {
   heading: string
@@ -42,23 +42,31 @@ const SLIDES: Slide[] = [
 
 function SlideVideo({ src, active }: { src: string; active: boolean }) {
   const ref = useRef<HTMLVideoElement>(null)
+  const { motion } = usePreferences()
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const poster = src.replace('.mp4', '.webp')
+  const still = !motion || reduced
+
   useEffect(() => {
-    if (!ref.current) return
+    if (!ref.current || still) return
     if (active) {
       ref.current.currentTime = 0
       ref.current.play().catch(() => {})
     } else {
       ref.current.pause()
     }
-  }, [active])
+  }, [active, still])
 
+  if (still) return <img src={poster} alt="" className="size-full rounded-3xl object-cover" />
   return (
     <video
       ref={ref}
+      aria-hidden
       muted
       loop
       playsInline
       preload="none"
+      poster={poster}
       src={src}
       className="size-full rounded-3xl object-cover"
     />

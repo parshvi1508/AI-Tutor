@@ -1,6 +1,8 @@
-import { ArrowRight, BookOpen, Eye, EyeOff, MessageCircle, Mic, Sparkles } from 'lucide-react'
+import { ArrowDown, ArrowRight, BookOpen, Eye, EyeOff, MessageCircle, Mic, Sparkles } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import { Navigate } from 'react-router-dom'
+import { VideoBackdrop } from '../components/ui/VideoBackdrop'
+import { usePreferences } from '../lib/preferences'
 import { Legal } from '../components/Legal'
 import { Brand } from '../components/Brand'
 import { Button, IconButton } from '../components/ui/Button'
@@ -181,107 +183,93 @@ const SECTIONS: Section[] = [
 ]
 
 function ScrollDrivenOnboarding() {
-  const containerRef = useRef<HTMLDivElement>(null)
-  const videoRefs = useRef<(HTMLVideoElement | null)[]>([])
-  const [activeIndex, setActiveIndex] = useState(0)
-  const [, setProgress] = useState(0)
+  const stage = useRef<HTMLElement>(null)
+  const { motion } = usePreferences()
 
   useEffect(() => {
-    const container = containerRef.current
-    if (!container) return
-
-    const handleScroll = () => {
-      const rect = container.getBoundingClientRect()
-      const totalHeight = container.scrollHeight - window.innerHeight
-      const scrolled = -rect.top
-      const pct = Math.max(0, Math.min(1, scrolled / totalHeight))
-      setProgress(pct)
-
-      const segmentSize = 1 / SECTIONS.length
-      const idx = Math.min(SECTIONS.length - 1, Math.floor(pct / segmentSize))
-      setActiveIndex(idx)
-
-      videoRefs.current.forEach((video, i) => {
-        if (!video) return
-        if (i === idx) {
-          if (video.paused) video.play().catch(() => {})
-        } else {
-          if (!video.paused) video.pause()
-        }
+    const root = stage.current
+    if (!root) return
+    const scenes = Array.from(root.querySelectorAll('article'))
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const compact = window.matchMedia('(max-height: 540px)')
+    const savingData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData
+    let frame = 0
+    function paint() {
+      frame = 0
+      if (!root) return
+      const animated = motion && !reduced.matches && !savingData
+      const pinned = animated && !compact.matches
+      root.classList.toggle('story-pinned', pinned)
+      const bounds = root.getBoundingClientRect()
+      const height = window.innerHeight
+      const position = -bounds.top / Math.max(1, bounds.height - height) * (scenes.length - 0.55)
+      scenes.forEach((scene, i) => {
+        const video = scene.querySelector('video')!
+        const offset = position - i
+        const enter = i === 0 ? 1 : Math.min(1, Math.max(0, (offset + 0.58) / 0.58))
+        const leave = i === scenes.length - 1 ? 0 : Math.min(1, Math.max(0, (offset - 0.42) / 0.58))
+        const visible = pinned ? bounds.top < height && bounds.bottom > 0 && enter > 0 && leave < 1
+          : scene.getBoundingClientRect().top < height && scene.getBoundingClientRect().bottom > 0
+        if (visible && animated) {
+          if (video.paused) void video.play().catch(() => {})
+        } else if (!video.paused) video.pause()
+        scene.inert = pinned && (enter < 0.5 || leave >= 0.5)
+        if (!pinned) return
+        const reveal = enter * enter * (3 - 2 * enter)
+        const drift = Math.max(-1, Math.min(1, offset))
+        scene.style.setProperty('--wash', String(reveal))
+        scene.style.setProperty('--cut', (1 - reveal) * 100 + '%')
+        scene.style.setProperty('--pan', drift * -8 + '%')
+        scene.style.setProperty('--zoom', String(1.04 + Math.abs(drift) * 0.13))
+        scene.style.setProperty('--rise', (1 - reveal - leave) * 90 + 'px')
+        scene.style.setProperty('--fade', String(Math.max(0, Math.min(1, reveal * 2.6 - 1.35, 1 - leave * 2.2))))
       })
     }
-
-    window.addEventListener('scroll', handleScroll, { passive: true })
-    handleScroll()
-    return () => window.removeEventListener('scroll', handleScroll)
-  }, [])
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(paint)
+    }
+    paint()
+    window.addEventListener('scroll', schedule, { passive: true })
+    window.addEventListener('resize', schedule)
+    reduced.addEventListener('change', schedule)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('scroll', schedule)
+      window.removeEventListener('resize', schedule)
+      reduced.removeEventListener('change', schedule)
+    }
+  }, [motion])
 
   return (
-    <div ref={containerRef} style={{ height: `${(SECTIONS.length + 1) * 100}vh` }} className="relative">
-      <div className="sticky top-0 flex h-dvh items-center overflow-hidden">
-        <div className="mx-auto grid w-full max-w-6xl items-center gap-8 px-6 sm:px-10 lg:grid-cols-2 lg:gap-14">
-          {/* Video stage */}
-          <div className="relative mx-auto aspect-[4/3] w-full max-w-md overflow-hidden rounded-3xl shadow-lift lg:max-w-none">
-            {SECTIONS.map((section, i) => (
-              <div
-                key={i}
-                className="absolute inset-0 transition-opacity duration-700 ease-in-out"
-                style={{ opacity: i === activeIndex ? 1 : 0 }}
-              >
-                <video
-                  ref={(el) => { videoRefs.current[i] = el }}
-                  muted
-                  loop
-                  playsInline
-                  preload="metadata"
-                  src={section.video}
-                  className="size-full rounded-3xl object-cover"
-                />
-              </div>
-            ))}
-          </div>
-
-          {/* Text content */}
-          <div className="relative max-w-lg">
-            {SECTIONS.map((section, i) => (
-              <div
-                key={i}
-                className="transition-all duration-500 ease-in-out"
-                style={{
-                  position: i === activeIndex ? 'relative' : 'absolute',
-                  opacity: i === activeIndex ? 1 : 0,
-                  transform: i === activeIndex ? 'translateY(0)' : i < activeIndex ? 'translateY(-20px)' : 'translateY(20px)',
-                  pointerEvents: i === activeIndex ? 'auto' : 'none',
-                }}
-              >
-                <span className="mb-4 inline-flex size-12 items-center justify-center rounded-2xl bg-violet/10 text-violet">
-                  {section.icon}
-                </span>
-                <h2 className="font-display text-3xl leading-[1.1] sm:text-4xl xl:text-5xl">
-                  {section.heading} <em className="text-violet">{section.accent}</em>
-                </h2>
-                <p className="mt-4 max-w-md text-lg leading-relaxed text-muted">{section.body}</p>
-              </div>
-            ))}
-
-            {/* Progress indicator */}
-            <div className="mt-8 flex items-center gap-2">
-              {SECTIONS.map((_, i) => (
-                <div
-                  key={i}
-                  className="rounded-full transition-all duration-300"
-                  style={{
-                    width: i === activeIndex ? 32 : 12,
-                    height: 12,
-                    backgroundColor: i === activeIndex ? '#5d45a3' : i < activeIndex ? '#b9a5ea' : 'rgba(93,69,163,0.2)',
-                  }}
-                />
-              ))}
+    <section id="discover" ref={stage} aria-label="Explore ELYRA" style={{ '--scenes': SECTIONS.length } as React.CSSProperties}>
+      <div className="story-stage">
+        {SECTIONS.map((section, i) => (
+          <article key={section.video} className="story-scene">
+            <div className="story-film">
+              <video
+                aria-hidden
+                muted
+                loop
+                playsInline
+                preload="none"
+                poster={section.video.replace('.mp4', '.webp')}
+                src={section.video}
+              />
             </div>
-          </div>
-        </div>
+            <div className="story-copy">
+              <div className="mb-5 flex items-center gap-4 text-violet">
+                {section.icon}
+                <span className="font-mono text-sm tracking-widest">0{i + 1} / 0{SECTIONS.length}</span>
+              </div>
+              <h2 className="font-display text-4xl leading-[1.06] sm:text-5xl xl:text-6xl">
+                {section.heading} <em className="text-violet">{section.accent}</em>
+              </h2>
+              <p className="mt-4 max-w-md leading-relaxed text-muted sm:text-lg">{section.body}</p>
+            </div>
+          </article>
+        ))}
       </div>
-    </div>
+    </section>
   )
 }
 
@@ -291,42 +279,25 @@ export function LoginPage() {
 
   return (
     <main className="min-h-dvh bg-gradient-to-br from-[#f3eef9] via-ivory to-[#fdf0ec]">
-      {/* ── Hero: branding + login video background + auth form ── */}
-      <section className="relative flex min-h-dvh flex-col lg:flex-row">
-        {/* Left: branding with login.mp4 as background */}
-        <div className="relative flex flex-1 flex-col justify-center overflow-hidden px-6 py-10 sm:px-12 lg:px-16">
-          <video
-            autoPlay
-            muted
-            loop
-            playsInline
-            preload="metadata"
-            poster="/media/login.webp"
-            src="/media/login.mp4"
-            className="pointer-events-none absolute inset-0 size-full object-cover opacity-[0.22] translate-x-[8%]"
-          />
-          <div className="relative z-10">
-            <Brand className="mb-8" />
-            <h1 className="max-w-lg font-display text-5xl leading-[1.06] text-ink sm:text-6xl xl:text-7xl">
-              Every page holds a <em className="text-violet">new universe.</em>
-            </h1>
-            <p className="mt-5 max-w-md text-lg leading-relaxed text-muted">
-              Upload a textbook, ask questions by typing or speaking, and get clear answers with the pages they came from.
-            </p>
-            <p aria-hidden className="mt-6 flex gap-6 font-mono text-sm tracking-[0.2em] text-violet/70">
-              <span>READ</span>
-              <span>EXPLORE</span>
-              <span>DISCOVER</span>
-            </p>
-          </div>
+      <section className="login-hero">
+        <div className="login-film">
+          <VideoBackdrop scene="login" />
         </div>
-
-        {/* Right: auth form */}
-        <div className="flex shrink-0 items-center justify-center p-6 sm:p-10 lg:w-[min(42%,480px)]">
-          <div className="w-full max-w-sm animate-enter rounded-3xl bg-ivory p-6 shadow-lift sm:p-8">
-            <AuthForm />
-          </div>
+        <div className="login-intro">
+          <Brand className="mb-6 sm:mb-9" />
+          <h1 className="font-display leading-[1.02]">
+            Every page holds a <em className="text-violet">new universe.</em>
+          </h1>
+          <p className="mt-5 max-w-sm leading-relaxed text-ink sm:text-lg">
+            Upload a textbook, ask questions by typing or speaking, and get clear answers with the pages they came from.
+          </p>
         </div>
+        <div className="login-form w-full max-w-sm animate-enter rounded-3xl bg-ivory/95 p-6 shadow-lift sm:p-8">
+          <AuthForm />
+        </div>
+        <a href="#discover" className="login-explore inline-flex items-center gap-3 font-mono text-xs font-semibold tracking-[0.16em]">
+          <ArrowDown aria-hidden className="size-4" /> EXPLORE ELYRA
+        </a>
       </section>
 
       {/* ── Scroll-driven cinematic onboarding ── */}
@@ -343,7 +314,7 @@ export function LoginPage() {
             size="lg"
             variant="accent"
             className="mt-8 text-lg!"
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}
           >
             Get started <ArrowRight aria-hidden className="size-5" />
           </Button>
