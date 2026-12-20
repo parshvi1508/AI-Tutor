@@ -45,6 +45,7 @@ class QueryResponse(BaseModel):
     retrieval_strategy: str = "hybrid"
     ocr_confidence_warnings: list[str] = Field(default_factory=list)
     claim_verifications: list[ClaimVerification] = Field(default_factory=list)
+    quiz_questions: list[QuizQuestion] | None = None
 
 
 class QuizQuestion(BaseModel):

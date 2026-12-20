@@ -915,7 +915,12 @@ async def query_textbook(request: Request, body: QueryRequest):
             )
         else:
             await set_cached_response(
-                redis_client, doc_id_str, body.query, resp_dict, body.learning_level or "default", body.mode or "default"
+                redis_client,
+                doc_id_str,
+                body.query,
+                resp_dict,
+                body.learning_level or "default",
+                body.mode or "default",
             )
 
         return resp_dict

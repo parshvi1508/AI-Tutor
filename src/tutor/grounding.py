@@ -323,25 +323,22 @@ async def check_grounding(
 
         if page_num not in all_pages or source_chunk is None:
             pending.append(
-                {"citation": citation, "claim": claim, "page_num": page_num, "status": "insufficient", "confidence": 0.0}
+                {
+                    "citation": citation,
+                    "claim": claim,
+                    "page_num": page_num,
+                    "status": "insufficient",
+                    "confidence": 0.0,
+                }
             )
             continue
 
         evidence_sentence = _best_matching_sentence(claim, source_chunk.content)
         overlap = _content_overlap(claim, source_chunk.content)
 
-        if _negation_parity(claim) != _negation_parity(evidence_sentence):
-            pending.append(
-                {
-                    "citation": citation,
-                    "claim": claim,
-                    "page_num": page_num,
-                    "status": "contradictory",
-                    "evidence": source_chunk.content[:300],
-                    "confidence": 0.0,
-                }
-            )
-        elif _numeric_mismatch(claim, evidence_sentence):
+        if _negation_parity(claim) != _negation_parity(evidence_sentence) or _numeric_mismatch(
+            claim, evidence_sentence
+        ):
             pending.append(
                 {
                     "citation": citation,
@@ -354,7 +351,13 @@ async def check_grounding(
             )
         elif overlap < _NO_EVIDENCE_OVERLAP:
             pending.append(
-                {"citation": citation, "claim": claim, "page_num": page_num, "status": "insufficient", "confidence": overlap}
+                {
+                    "citation": citation,
+                    "claim": claim,
+                    "page_num": page_num,
+                    "status": "insufficient",
+                    "confidence": overlap,
+                }
             )
         else:
             pending.append(

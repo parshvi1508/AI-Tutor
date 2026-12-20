@@ -12,6 +12,7 @@ import json
 import os
 from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -36,9 +37,7 @@ def _llm_returning(payload: list[dict]) -> AsyncMock:
     """A fake AsyncOpenAI client whose chat.completions.create returns the
     given verdict list as the model's JSON content."""
     client = AsyncMock()
-    completion = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))]
-    )
+    completion = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
     client.chat.completions.create = AsyncMock(return_value=completion)
     return client
 
@@ -165,9 +164,7 @@ class TestLLMVerification:
         assert result.claim_verifications[0].status == "insufficient"
 
     async def test_multiple_ambiguous_claims_batched_into_one_llm_call(self):
-        chunks = [
-            _chunk([1, 2, 3], "Volcanoes, tectonic plates and ocean currents are covered in this chapter.")
-        ]
+        chunks = [_chunk([1, 2, 3], "Volcanoes, tectonic plates and ocean currents are covered in this chapter.")]
         response = (
             "First claim about volcanoes [Page 1]. "
             "Second claim about tectonic plates [Page 2]. "
@@ -202,7 +199,7 @@ class TestLLMVerificationBenchmark:
     real LLM_API_KEY (same Groq key the app uses) -- skipped otherwise, same
     convention as tests/test_e2e_pipeline.py."""
 
-    LABELLED_PAIRS = [
+    LABELLED_PAIRS: ClassVar[list[tuple[str, str, str]]] = [
         # (claim, evidence, expected_verdict)
         ("The capital of France is Paris.", "Paris has been the capital of France since 987 AD.", "entailed"),
         (
@@ -229,8 +226,8 @@ class TestLLMVerificationBenchmark:
     ]
 
     @pytest.mark.skipif(
-        os.environ.get("LLM_API_KEY", "test-key") in ("", "test-key"),
-        reason="Needs a real LLM_API_KEY (Groq) to benchmark against; set LLM_API_KEY to run.",
+        os.environ.get("RUN_LLM_BENCHMARK") != "1",
+        reason="Opt-in only (real Groq call, non-deterministic): set RUN_LLM_BENCHMARK=1 to run.",
     )
     async def test_verifier_accuracy_on_labelled_set(self):
         from src.api.deps import get_llm_client
@@ -240,9 +237,7 @@ class TestLLMVerificationBenchmark:
         pairs = [(i, claim, evidence) for i, (claim, evidence, _) in enumerate(self.LABELLED_PAIRS)]
         verdicts = await _llm_verify_batch(pairs, llm_client, redis_client=None)
 
-        correct = sum(
-            1 for i, (_, _, expected) in enumerate(self.LABELLED_PAIRS) if verdicts.get(i) == expected
-        )
+        correct = sum(1 for i, (_, _, expected) in enumerate(self.LABELLED_PAIRS) if verdicts.get(i) == expected)
         accuracy = correct / len(self.LABELLED_PAIRS)
         print(f"\nLLM grounding verifier accuracy: {accuracy:.0%} ({correct}/{len(self.LABELLED_PAIRS)})")
         # Not 100%: an LLM verifier is fallible too. This is a floor, not a

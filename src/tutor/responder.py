@@ -8,7 +8,7 @@ from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
 from src.config import settings
-from src.models.query import QueryResponse, RetrievalScore, TokenUsage
+from src.models.query import QueryResponse, QuizQuestion, RetrievalScore, TokenUsage
 from src.tutor.grounding import (
     check_grounding,
     check_prompt_injection,
@@ -82,7 +82,7 @@ async def generate_response(
         completion=usage.completion_tokens if usage else 0,
     )
 
-    return await finalize_response(response_text, chunks, tokens_used, llm_client, redis_client)
+    return await finalize_response(response_text, chunks, tokens_used, llm_client, redis_client, mode)
 
 
 async def finalize_response(
@@ -91,13 +91,16 @@ async def finalize_response(
     tokens_used: TokenUsage,
     llm_client: AsyncOpenAI | None = None,
     redis_client: aioredis.Redis | None = None,
+    mode: str | None = None,
 ) -> QueryResponse:
     """Grounding/citation validation and structured-section parsing shared by
     the streaming and non-streaming response paths, so a streamed answer gets
     the same hallucinated-citation stripping and grounding_status computation
     as a non-streamed one instead of raw, unvalidated text. `llm_client` (when
     given) lets check_grounding semantically verify the ambiguous citations
-    instead of falling back to word-overlap alone."""
+    instead of falling back to word-overlap alone. `mode` picks the
+    structured-response parser: quiz mode gets quiz_questions instead of the
+    answer/explanation/example/follow-up sections."""
     if check_prompt_injection(response_text):
         response_text = GENERIC_REJECTION
 
@@ -136,7 +139,14 @@ async def finalize_response(
 
     strategy = chunks[0].retrieval_strategy if chunks else "hybrid"
 
-    parsed = _parse_structured_response(response_text)
+    quiz_questions: list[QuizQuestion] | None = None
+    if mode == "quiz":
+        quiz_questions = _parse_quiz(response_text)
+        intro_match = re.match(r"(.*?)(?=Q\d+:)", response_text, re.DOTALL)
+        intro = (intro_match.group(1).strip() if intro_match else "") or "Here's a quiz on this material."
+        parsed = {"answer": intro, "explanation": [], "example": None, "follow_up": None}
+    else:
+        parsed = _parse_structured_response(response_text)
 
     if insufficient:
         grounding_status = "insufficient"
@@ -162,7 +172,44 @@ async def finalize_response(
         retrieval_strategy=strategy,
         ocr_confidence_warnings=ocr_warnings,
         claim_verifications=grounding.claim_verifications,
+        quiz_questions=quiz_questions,
     )
+
+
+_QUIZ_QUESTION = re.compile(
+    r"Q\d+:\s*(?P<question>.*?)\n"
+    r"A\)\s*(?P<a>.*?)\n"
+    r"B\)\s*(?P<b>.*?)\n"
+    r"C\)\s*(?P<c>.*?)\n"
+    r"D\)\s*(?P<d>.*?)\n"
+    r"ANSWER:\s*(?P<answer>[A-Da-d])\s*\n?"
+    r"(?:EXPLANATION:\s*(?P<explanation>.*?))?(?=\nQ\d+:|\Z)",
+    re.DOTALL,
+)
+
+
+def _parse_quiz(text: str) -> list[QuizQuestion]:
+    """Turns QUIZ_PROMPT's "Q1: ... A) ... ANSWER: B" text into structured
+    questions the frontend can render as an interactive quiz. Best-effort: a
+    model that drifts from the requested format yields fewer (or zero)
+    questions rather than a parse error -- same tradeoff as the ## section
+    headers below."""
+    questions = []
+    for match in _QUIZ_QUESTION.finditer(text):
+        options = {letter: match.group(letter).strip() for letter in ("a", "b", "c", "d")}
+        answer_letter = match.group("answer").lower()
+        question_text = match.group("question")
+        pages = [int(p) for p in re.findall(r"\[Page\s+(\d+)\]", question_text)]
+        questions.append(
+            QuizQuestion(
+                question=re.sub(r"\[Page\s+\d+\]", "", question_text).strip(),
+                options=[options["a"], options["b"], options["c"], options["d"]],
+                correct_answer=options.get(answer_letter, ""),
+                explanation=(match.group("explanation") or "").strip(),
+                page_references=pages,
+            )
+        )
+    return questions
 
 
 def _parse_structured_response(text: str) -> dict:
