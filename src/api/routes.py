@@ -5,6 +5,7 @@ import os
 import shutil
 import socket
 import tempfile
+import threading
 from pathlib import Path
 from uuid import UUID
 
@@ -57,7 +58,7 @@ app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["*"], a
 app.add_middleware(ErrorHandlerMiddleware)
 app.add_middleware(RequestIdMiddleware)
 
-Instrumentator().instrument(app).expose(app, endpoint="/metrics")
+Instrumentator().instrument(app).expose(app, endpoint="/metrics", include_in_schema=False)
 
 from src.observability.tracing import setup_tracing  # noqa: E402
 
@@ -72,6 +73,16 @@ MAX_OUTLINE_TITLE_CHARS = 160
 # (not just per host) so two gunicorn workers on the same box never look like
 # the same claimant to heartbeat_document's worker_id check.
 WORKER_ID = f"{socket.gethostname()}:{os.getpid()}"
+
+
+def _warm_up() -> None:
+    """Loads the question-answering modules (and their tokenizer) before the
+    first student asks, rather than inside that student's request."""
+    try:
+        import src.retrieval.searcher
+        import src.tutor.streamer  # noqa: F401
+    except Exception:
+        logger.warning("Warm-up failed; modules will load on first use", exc_info=True)
 
 
 @app.on_event("startup")
@@ -89,6 +100,8 @@ async def startup():
     # it also picks up any job whose lease lapses later (a worker killed
     # mid-run), not just ones stuck at boot.
     state.poller_task = asyncio.create_task(_job_poller(state.pool))
+
+    threading.Thread(target=_warm_up, daemon=True).start()
 
     logger.info("Application started")
 
@@ -112,11 +125,16 @@ async def shutdown():
 
 @v1.post("/auth/register", status_code=201)
 async def register(request: Request):
+    from pydantic import ValidationError
+
     from src.auth.models import RegisterRequest
     from src.auth.tokens import create_access_token, create_refresh_token
 
     pool = await _get_pool_or_503()
-    body = RegisterRequest(**(await request.json()))
+    try:
+        body = RegisterRequest(**(await request.json()))
+    except (ValidationError, ValueError, KeyError) as exc:
+        return JSONResponse({"error": "validation_error", "message": str(exc)}, status_code=422)
 
     from passlib.hash import bcrypt
 
@@ -158,11 +176,24 @@ async def register(request: Request):
 
 @v1.post("/auth/login")
 async def login(request: Request):
+    from pydantic import ValidationError
+
     from src.auth.models import LoginRequest
     from src.auth.tokens import create_access_token, create_refresh_token
 
     pool = await _get_pool_or_503()
-    body = LoginRequest(**(await request.json()))
+    try:
+        body = LoginRequest(**(await request.json()))
+    except (ValidationError, ValueError, KeyError) as exc:
+        return JSONResponse({"error": "validation_error", "message": str(exc)}, status_code=422)
+
+    redis_client = await _get_redis_or_503()
+    login_key = f"login_attempts:{body.email}"
+    attempts = await redis_client.incr(login_key)
+    if attempts == 1:
+        await redis_client.expire(login_key, 900)
+    if attempts > 10:
+        return JSONResponse({"error": "rate_limited", "message": "Too many login attempts"}, status_code=429)
 
     row = await pool.fetchrow(
         "SELECT user_id, password_hash, role FROM users WHERE email = $1",
@@ -681,7 +712,7 @@ async def query_textbook(request: Request, body: QueryRequest):
 
     doc_id_str = str(body.document_id)
     if not body.session_id:
-        cached = await get_cached_response(redis_client, doc_id_str, body.query)
+        cached = await get_cached_response(redis_client, doc_id_str, body.query, body.learning_level or "default")
         if cached:
             return cached
 
@@ -737,7 +768,7 @@ async def query_textbook(request: Request, body: QueryRequest):
                 redis_client, user.user_id, body.document_id, body.session_id, body.query, response.answer
             )
         else:
-            await set_cached_response(redis_client, doc_id_str, body.query, resp_dict)
+            await set_cached_response(redis_client, doc_id_str, body.query, resp_dict, body.learning_level or "default")
 
         return resp_dict
     except Exception:
@@ -917,7 +948,7 @@ async def synthesize_speech(request: Request, body: TTSRequest):
         )
 
     tts = get_tts()
-    vr = await voice_response(body.text, tts)
+    vr = await voice_response(body.text, tts, request.is_disconnected)
 
     if vr.audio is not None:
         return Response(content=vr.audio, media_type="audio/wav")

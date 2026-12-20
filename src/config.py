@@ -67,6 +67,8 @@ class Settings(BaseSettings):
     HYDE_ENABLED: bool = True
     HYDE_MAX_QUERY_TOKENS: int = 10
     MULTI_HOP_TOKEN_BUDGET: int = 5000
+    # For writing an answer. Raise it for a model running on a CPU.
+    LLM_TIMEOUT_SECONDS: float = 30.0
 
     OTEL_EXPORTER_OTLP_ENDPOINT: str = ""
     OTEL_SERVICE_NAME: str = "ai-tutor"

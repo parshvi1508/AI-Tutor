@@ -17,9 +17,11 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 MAX_TOKENS = 512
-# Attention memory grows with batch * length^2, so a small batch is what keeps
-# peak usage bounded for full-length textbook chunks.
-BATCH_SIZE = 4
+# Attention memory grows with batch * length^2, and textbook chunks usually fill
+# MAX_TOKENS: four at once exceeded a 512MB instance. On the single thread used
+# here a larger batch is not faster either. It also keeps ONNX Runtime's memory
+# arena (on by default) small; without the arena, peaks were higher and erratic.
+BATCH_SIZE = 1
 
 # model name -> (repo, int8 file). Both are int8 exports of the same weights.
 ONNX_FILES = {
@@ -53,7 +55,6 @@ class _OnnxModel:
             tokenizer.enable_truncation(MAX_TOKENS)
             tokenizer.enable_padding()
             options = ort.SessionOptions()
-            options.enable_cpu_mem_arena = False
             options.intra_op_num_threads = 1
             self._tokenizer = tokenizer
             self._session = ort.InferenceSession(

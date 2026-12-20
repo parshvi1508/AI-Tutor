@@ -20,13 +20,13 @@ function NavItem({ to, label, icon: Icon, rail }: (typeof NAV)[number] & { rail:
       end={to === '/'}
       title={rail ? label : undefined}
       className={({ isActive }) =>
-        `flex min-h-11 flex-1 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-semibold transition duration-150 max-lg:flex-col max-lg:py-1.5 lg:flex-none lg:gap-3 lg:px-3 lg:text-sm ${
+        `flex min-h-11 flex-1 items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-semibold transition duration-150 max-lg:flex-col max-lg:py-1.5 lg:flex-none lg:gap-3 lg:px-3 lg:text-sm ${
           rail ? '' : 'lg:justify-start'
         } ${isActive ? 'bg-mint text-ink' : 'text-muted hover:bg-ink/5 hover:text-ink'}`
       }
     >
       <Icon aria-hidden className="size-5 shrink-0" strokeWidth={1.75} />
-      <span className={rail ? 'lg:sr-only' : ''}>{label}</span>
+      <span className={`whitespace-nowrap ${rail ? 'lg:sr-only' : ''}`}>{label}</span>
     </NavLink>
   )
 }

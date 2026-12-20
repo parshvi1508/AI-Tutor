@@ -9,7 +9,9 @@ logger = logging.getLogger(__name__)
 
 # Sized so one remote request finishes well inside inference_client's timeout
 # on a fractional-CPU instance.
-BATCH_SIZE = 8
+# Inference is serialised, so a question asked during an upload waits for at
+# most one of these requests (about 2s per full-length chunk on a slow CPU).
+BATCH_SIZE = 2
 
 
 def _is_e5_model(model_name: str) -> bool:

@@ -12,6 +12,7 @@ services:
       - LLM_MODEL=${LLM_MODEL:-openai/gpt-oss-120b}
       - EMBEDDING_MODEL=${EMBEDDING_MODEL:-intfloat/e5-base-v2}
       - EMBEDDING_DIM=${EMBEDDING_DIM:-768}
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be set}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       - PROCESS_DOCUMENT_INLINE=false
     depends_on:
@@ -31,6 +32,7 @@ services:
     image: edoburu/pgbouncer:1.21.0
     environment:
       - DATABASE_URL=postgresql://tutor:tutor@db:5432/aitutor
+      - LISTEN_PORT=6432
       - POOL_MODE=transaction
       - MAX_CLIENT_CONN=200
       - DEFAULT_POOL_SIZE=20

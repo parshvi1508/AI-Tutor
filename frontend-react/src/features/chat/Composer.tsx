@@ -93,7 +93,7 @@ export function Composer({
             value={text}
             maxLength={MAX_CHARS}
             aria-label="Ask a question about this textbook"
-            placeholder={mic.state === 'transcribing' ? 'Turning your speech into text' : 'Ask anything from your textbook'}
+            placeholder={mic.state === 'transcribing' ? 'Writing down what you said' : 'Ask your textbook'}
             disabled={mic.state === 'transcribing'}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {

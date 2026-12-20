@@ -26,8 +26,6 @@ GENERIC_REJECTION = (
     "I can only help with questions about your textbook. Please ask a question related to the textbook content."
 )
 
-LLM_TIMEOUT = 30.0
-
 
 async def generate_response(
     query: str,
@@ -49,7 +47,7 @@ async def generate_response(
                 messages=cast(list[ChatCompletionMessageParam], messages),
                 max_tokens=RESPONSE_RESERVE,
                 temperature=0.3,
-                timeout=LLM_TIMEOUT,
+                timeout=settings.LLM_TIMEOUT_SECONDS,
             )
     except Exception:
         logger.exception("LLM call failed")
@@ -64,7 +62,7 @@ async def generate_response(
                 messages=cast(list[ChatCompletionMessageParam], messages),
                 max_tokens=RESPONSE_RESERVE,
                 temperature=0.5,
-                timeout=LLM_TIMEOUT,
+                timeout=settings.LLM_TIMEOUT_SECONDS,
             )
             response_text = completion.choices[0].message.content or ""
         except Exception:
@@ -101,12 +99,16 @@ def finalize_response(response_text: str, chunks: list[RetrievalResult], tokens_
         )
 
     citations = extract_citations(response_text, chunks)
+    _lower = response_text.lower()
     insufficient = any(
-        phrase in response_text.lower()
+        phrase in _lower
         for phrase in [
             "don't have enough information",
             "not enough information",
-            "insufficient",
+            "insufficient information in the provided",
+            "insufficient evidence in the textbook",
+            "i cannot find enough information",
+            "the textbook does not cover",
         ]
     )
 

@@ -8,6 +8,7 @@ import tiktoken
 from openai import AsyncOpenAI
 
 from src.config import settings
+from src.llm import helper_call_options
 
 if TYPE_CHECKING:
     pass
@@ -66,9 +67,9 @@ async def generate_hyde_passage(query: str, llm_client: AsyncOpenAI) -> str | No
         completion = await llm_client.chat.completions.create(
             model=settings.LLM_MODEL,
             messages=[{"role": "user", "content": HYDE_PROMPT.format(query=query)}],
-            max_tokens=120,
             temperature=0.3,
             timeout=LLM_TIMEOUT,
+            **helper_call_options(120),
         )
         text = (completion.choices[0].message.content or "").strip()
         return text or None
@@ -91,9 +92,9 @@ async def split_subqueries(query: str, llm_client: AsyncOpenAI) -> list[str]:
                     "content": SUBQUERY_PROMPT.format(query=query, max_n=MAX_SUBQUERIES),
                 }
             ],
-            max_tokens=200,
             temperature=0.0,
             timeout=LLM_TIMEOUT,
+            **helper_call_options(200),
         )
         text = completion.choices[0].message.content or ""
     except Exception:

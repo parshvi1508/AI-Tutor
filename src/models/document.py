@@ -32,6 +32,10 @@ class BoundingBox(BaseModel):
     w: float
     h: float
     text: str
+    # Known for text-layer pages only.
+    font_size: float | None = None
+    bold: bool = False
+    block: int | None = None
 
 
 class ContentBlock(BaseModel):

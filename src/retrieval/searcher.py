@@ -26,6 +26,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 MAX_QUERY_TOKENS = 200
+# The token budget fits about six full-length chunks. Scoring more candidates
+# than this mostly adds waiting time: up to 0.4s each on a slow CPU.
+RERANK_CANDIDATES = 10
 
 
 @dataclass
@@ -87,11 +90,14 @@ async def _keyword_search(
 ) -> list[RetrievalResult]:
     rows = await pool.fetch(
         """
+        WITH q AS (
+            SELECT websearch_to_tsquery('english', $1) AS tsq
+        )
         SELECT chunk_id, content, source_pages, parent_heading, token_count,
-               ts_rank(tsvector_content, plainto_tsquery('english', $1)) AS keyword_score
-        FROM chunks
+               ts_rank(tsvector_content, q.tsq) AS keyword_score
+        FROM chunks, q
         WHERE document_id = $2
-          AND tsvector_content @@ plainto_tsquery('english', $1)
+          AND tsvector_content @@ q.tsq
         ORDER BY keyword_score DESC
         LIMIT $3
         """,
@@ -174,7 +180,7 @@ async def hybrid_search(
         if cross_encoder is not None:
             try:
                 with tracer.start_as_current_span("retrieval.cross_encoder_rerank"):
-                    top_candidates = fused[:20]
+                    top_candidates = fused[: max(RERANK_CANDIDATES, top_k)]
                     fused = await loop.run_in_executor(
                         thread_pool,
                         cross_encoder.rerank_sync,

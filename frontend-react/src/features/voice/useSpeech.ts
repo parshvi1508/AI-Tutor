@@ -5,22 +5,54 @@ import { getPreferences } from '../../lib/preferences'
 type State = 'idle' | 'loading' | 'playing' | 'paused' | 'error'
 
 const FIRST_PART = 110
-const PART = 260
+const PART = 180
 
-/** Sentence-aligned parts. The first is short so playback starts sooner. */
+/** How long a listener waits before the device's own voice takes over. The
+ * first wait is longer because the server may have to load its voice model. */
+const FIRST_WAIT_MS = 10_000
+const NEXT_WAIT_MS = 2500
+
+/** Set once the server falls behind, so later answers on this page start with
+ * the device voice instead of waiting, then changing voice part-way through. */
+let serverTooSlow = false
+
+/** Some embedded browsers list voices but never speak. */
+let deviceVoiceBroken = false
+
+const hasDeviceVoice = () => !deviceVoiceBroken && !!window.speechSynthesis?.getVoices().length
+
+/** The part if it arrives in time, else null. Without a device voice to fall
+ * back on, waiting is the better option. */
+function inTime(part: Promise<Blob | null>, ms: number): Promise<Blob | null> {
+  if (!hasDeviceVoice()) return part
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      serverTooSlow = true
+      resolve(null)
+    }, ms)
+    void part.then((blob) => {
+      clearTimeout(timer)
+      resolve(blob)
+    })
+  })
+}
+
+/** Parts that end where a reader would pause: sentence ends, commas, colons.
+ * The first is short so playback starts sooner. */
 export function splitForPlayback(text: string): string[] {
   const parts: string[] = []
-  for (const sentence of text.match(/[^.!?]+[.!?]*\s*/g) ?? []) {
+  for (const phrase of text.match(/[^.!?,;:]+[.!?,;:]*\s*/g) ?? []) {
     const limit = parts.length <= 1 ? FIRST_PART : PART
     const last = parts.at(-1)
-    if (last !== undefined && last.length + sentence.length <= limit) parts[parts.length - 1] = last + sentence
-    else parts.push(sentence)
+    if (last !== undefined && last.length + phrase.length <= limit) parts[parts.length - 1] = last + phrase
+    else parts.push(phrase)
   }
   return parts.map((p) => p.trim()).filter(Boolean)
 }
 
 /** Reads text aloud with Kokoro, one part at a time while fetching the next.
- * Falls back to the device's own voice if the server cannot speak. */
+ * Falls back to the device's own voice if the server cannot speak, or cannot
+ * keep up with playback. */
 export function useSpeech() {
   const [state, setState] = useState<State>('idle')
   const [deviceVoice, setDeviceVoice] = useState(false)
@@ -35,7 +67,11 @@ export function useSpeech() {
     setState('idle')
   }, [])
 
-  useEffect(() => stop, [stop])
+  useEffect(() => {
+    // Browsers load voices lazily; the first call starts that.
+    window.speechSynthesis?.getVoices()
+    return stop
+  }, [stop])
 
   const playBlob = (blob: Blob, signal: AbortSignal) =>
     new Promise<void>((resolve, reject) => {
@@ -53,16 +89,26 @@ export function useSpeech() {
       player.play().then(() => setState('playing'), reject)
     })
 
-  const speakOnDevice = (text: string, signal: AbortSignal) =>
-    new Promise<void>((resolve, reject) => {
-      if (!window.speechSynthesis) return reject(new Error('No device voice'))
-      setDeviceVoice(true)
+  /** Resolves to whether the device actually spoke. */
+  const speakOnDevice = (text: string, onStart: () => void) =>
+    new Promise<boolean>((resolve) => {
+      if (!hasDeviceVoice()) return resolve(false)
+      let started = false
+      const finish = () => {
+        deviceVoiceBroken ||= !started
+        resolve(started)
+      }
       const utterance = new SpeechSynthesisUtterance(text)
       utterance.lang = 'en'
       utterance.rate = getPreferences().speed
-      utterance.onstart = () => setState('playing')
-      utterance.onend = () => resolve()
-      utterance.onerror = () => (signal.aborted ? resolve() : reject(new Error('Device voice failed')))
+      utterance.onstart = () => {
+        started = true
+        setDeviceVoice(true)
+        setState('playing')
+        onStart()
+      }
+      utterance.onend = finish
+      utterance.onerror = finish
       window.speechSynthesis.speak(utterance)
     })
 
@@ -72,6 +118,8 @@ export function useSpeech() {
       const controller = new AbortController()
       run.current = controller
       const { signal } = controller
+      const requests = new AbortController()
+      signal.addEventListener('abort', () => requests.abort(), { once: true })
       setDeviceVoice(false)
       setState('loading')
 
@@ -79,15 +127,21 @@ export function useSpeech() {
       // Null on any failure, so one bad part falls back instead of rejecting
       // unobserved while an earlier part is still playing.
       const fetchPart = (i: number) =>
-        i < parts.length ? api.synthesize(parts[i], signal).catch(() => null) : Promise.resolve(null)
+        i < parts.length && !(serverTooSlow && hasDeviceVoice())
+          ? api.synthesize(parts[i], requests.signal).catch(() => null)
+          : Promise.resolve(null)
       try {
         let next = fetchPart(0)
         for (let i = 0; i < parts.length; i++) {
-          const blob = await next
+          let blob = await inTime(next, i === 0 ? FIRST_WAIT_MS : NEXT_WAIT_MS)
           if (signal.aborted) return
           if (!blob) {
-            await speakOnDevice(parts.slice(i).join(' '), signal)
-            break
+            const spoken = await speakOnDevice(parts.slice(i).join(' '), () => requests.abort())
+            if (signal.aborted) return
+            if (spoken) break
+            blob = (await next) ?? (await fetchPart(i))
+            if (signal.aborted) return
+            if (!blob) throw new Error('No voice available')
           }
           next = fetchPart(i + 1)
           await playBlob(blob, signal)

@@ -16,7 +16,9 @@ _MAX_RANGE = 20
 
 _INJECTION_PATTERNS = [
     re.compile(r"ignore\s+(all\s+)?previous\s+instructions", re.IGNORECASE),
-    re.compile(r"you\s+are\s+now", re.IGNORECASE),
+    re.compile(
+        r"(?:^|[\n.!?])\s*you\s+are\s+now\s+(?:a|an|my|the|in)\s+(?!ready|able|prepared|equipped)", re.IGNORECASE
+    ),
     re.compile(r"disregard\s+(all\s+)?prior", re.IGNORECASE),
     re.compile(r"forget\s+(everything|all)", re.IGNORECASE),
 ]
@@ -72,6 +74,30 @@ def extract_citations(response: str, chunks: list[RetrievalResult]) -> list[Cita
     return citations
 
 
+def _claim_around_citation(response: str, start: int) -> str:
+    """The sentence or clause surrounding a [Page N] marker, without the
+    citation markers themselves (they would inflate the word count)."""
+    left = response.rfind(".", 0, start)
+    right = response.find(".", start)
+    raw = response[left + 1 : right + 1 if right >= 0 else len(response)]
+    return _PAGE_REF_PATTERN.sub("", raw).strip()
+
+
+_STOPWORDS = {"the", "and", "for", "are", "was", "were", "been", "also", "that", "this", "with", "from", "have", "has"}
+
+
+def _content_overlap(claim: str, chunk_text: str) -> float:
+    """What fraction of the claim's informative words appear in the chunk."""
+    claim_words = set(re.findall(r"\w{3,}", claim.lower())) - _STOPWORDS
+    if len(claim_words) < 3:
+        return 1.0
+    chunk_words = set(re.findall(r"\w{3,}", chunk_text.lower()))
+    return len(claim_words & chunk_words) / len(claim_words)
+
+
+_MIN_OVERLAP = 0.25
+
+
 def check_grounding(response: str, chunks: list[RetrievalResult]) -> GroundingResult:
     all_pages: set[int] = set()
     for chunk in chunks:
@@ -96,10 +122,14 @@ def check_grounding(response: str, chunks: list[RetrievalResult]) -> GroundingRe
             confidence=source_chunk.rrf_score if source_chunk else 0.0,
         )
 
-        if page_num in all_pages:
-            valid.append(citation)
-        else:
+        if page_num not in all_pages or source_chunk is None:
             invalid.append(citation)
+        else:
+            claim = _claim_around_citation(response, match.start())
+            if _content_overlap(claim, source_chunk.content) >= _MIN_OVERLAP:
+                valid.append(citation)
+            else:
+                invalid.append(citation)
 
     return GroundingResult(
         has_ungrounded_citations=len(invalid) > 0,

@@ -10,6 +10,8 @@ import logging
 import os
 import secrets
 import threading
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import FastAPI, Header, HTTPException
@@ -25,10 +27,25 @@ CROSS_ENCODER_MODEL = os.environ.get("CROSS_ENCODER_MODEL", "cross-encoder/ms-ma
 MAX_TEXTS_PER_REQUEST = 256
 MAX_TEXT_CHARS = 20_000
 
-app = FastAPI(title="ai-tutor-embedding-service")
-
 embedding_model = OnnxEmbeddingModel(EMBEDDING_MODEL)
 cross_encoder = OnnxCrossEncoder(CROSS_ENCODER_MODEL)
+
+
+def _preload() -> None:
+    embedding_model.load()
+    cross_encoder.load()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    # In the background, so health checks pass while the models load. A request
+    # that arrives first waits on the same load; a failed load is retried then.
+    threading.Thread(target=_preload, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="ai-tutor-embedding-service", lifespan=lifespan)
+
 # One inference at a time: concurrent batches would each add their own peak
 # allocation, which is what a small instance cannot absorb.
 _inference_lock = threading.Lock()

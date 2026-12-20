@@ -39,6 +39,19 @@ class TestTTSFallback:
         assert result is None
 
     @pytest.mark.asyncio
+    async def test_abandoned_request_never_reaches_the_worker(self, monkeypatch):
+        from src.voice.tts import TextToSpeech
+
+        async def abandoned():
+            return True
+
+        def fail(*_):
+            raise AssertionError("worker was used")
+
+        monkeypatch.setattr("src.voice.tts.voice_runtime.call", fail)
+        assert await TextToSpeech().synthesize("Nobody is listening.", abandoned) is None
+
+    @pytest.mark.asyncio
     async def test_fallback_always_returns_text(self):
         from src.voice.fallback import voice_response
 

@@ -2,7 +2,7 @@
 
 camelot needs a real PDF page (vector text + line/whitespace layout), so this
 only applies to pages extracted via PyMuPDF's text layer. Scanned pages keep
-the existing bbox-grid heuristic in structurer.py: fabricating table structure
+the table layout.py reads from box positions: fabricating table structure
 from OCR text without a reliable grid signal would violate the "never invent
 missing content" constraint, so no scanned-page fallback is attempted here.
 """
@@ -15,18 +15,12 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
-def _df_to_markdown(df) -> str:
-    rows = df.values.tolist()
+def rows_to_markdown(rows: list[list[str]]) -> str:
     if not rows:
         return ""
-    header, *body = rows
-    lines = [
-        "| " + " | ".join(str(c).strip() for c in header) + " |",
-        "| " + " | ".join("---" for _ in header) + " |",
-    ]
-    for row in body:
-        lines.append("| " + " | ".join(str(c).strip() for c in row) + " |")
-    return "\n".join(lines)
+    cells = [[" ".join(str(c).split()).replace("|", "\\|") for c in row] for row in rows]
+    cells.insert(1, ["---"] * len(cells[0]))
+    return "\n".join(f"| {' | '.join(row)} |" for row in cells)
 
 
 def extract_tables_sync(file_path: Path, page_num: int) -> list[str]:
@@ -47,7 +41,7 @@ def extract_tables_sync(file_path: Path, page_num: int) -> list[str]:
 
     markdown_tables = []
     for table in tables:
-        md = _df_to_markdown(table.df)
+        md = rows_to_markdown(table.df.values.tolist())
         if md:
             markdown_tables.append(md)
     return markdown_tables

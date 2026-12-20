@@ -5,6 +5,7 @@ import logging
 from openai import AsyncOpenAI
 
 from src.config import settings
+from src.llm import helper_call_options
 
 logger = logging.getLogger(__name__)
 
@@ -44,9 +45,9 @@ async def rewrite_follow_up(
                     ),
                 }
             ],
-            max_tokens=MAX_REWRITE_TOKENS,
             temperature=0.0,
             timeout=10.0,
+            **helper_call_options(MAX_REWRITE_TOKENS),
         )
         rewritten = (completion.choices[0].message.content or "").strip()
         if rewritten and len(rewritten) < 2000:

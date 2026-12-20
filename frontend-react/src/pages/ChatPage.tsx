@@ -56,7 +56,9 @@ function Workspace({ textbook }: { textbook: Textbook }) {
   const [page, setPage] = useState<number | null>(null)
   const [panel, setPanel] = useState<'outline' | 'source' | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
   const following = useRef(true)
+  const lastTop = useRef(0)
 
   const openPage = useCallback((next: number) => {
     setPage(next)
@@ -74,11 +76,17 @@ function Workspace({ textbook }: { textbook: Textbook }) {
   const actions = useMemo(() => ({ onPage: openPage, onAsk: submit, onRetry: retry }), [openPage, submit, retry])
   const citations = useMemo(() => messages.flatMap((m) => m.citations ?? []).reverse(), [messages])
 
-  // Follow the answer as it streams, unless the student scrolled up to read.
+  // Follow the answer as it grows, unless the student scrolled up to read.
+  // Observing size, not messages, also covers Markdown that renders late.
   useEffect(() => {
     const box = scroller.current
-    if (box && following.current) box.scrollTop = box.scrollHeight
-  }, [messages])
+    if (!box || !content.current) return
+    const observer = new ResizeObserver(() => {
+      if (following.current) box.scrollTop = box.scrollHeight
+    })
+    observer.observe(content.current)
+    return () => observer.disconnect()
+  }, [])
 
   return (
     <div className="flex h-full">
@@ -111,11 +119,15 @@ function Workspace({ textbook }: { textbook: Textbook }) {
           ref={scroller}
           onScroll={(e) => {
             const box = e.currentTarget
-            following.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80
+            // Only moving up stops following: the answer can also grow between
+            // a scroll and this event, which looks like being far from the end.
+            if (box.scrollTop < lastTop.current) following.current = false
+            if (box.scrollHeight - box.scrollTop - box.clientHeight < 80) following.current = true
+            lastTop.current = box.scrollTop
           }}
           className="min-h-0 flex-1 overflow-y-auto"
         >
-          <div className="mx-auto max-w-3xl space-y-6 px-4 py-6">
+          <div ref={content} className="mx-auto max-w-3xl space-y-6 px-4 py-6">
             {messages.length === 0 && <Welcome headings={outline.headings} onAsk={submit} />}
             {messages.map((m, i) => (
               <MessageBubble key={m.id} message={m} isLast={i === messages.length - 1} actions={actions} />

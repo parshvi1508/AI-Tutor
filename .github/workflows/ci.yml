@@ -58,6 +58,8 @@ jobs:
       LLM_BASE_URL: http://localhost:11434/v1
       LLM_MODEL: qwen2.5:1.5b
       HYDE_ENABLED: "false"
+      # The runner has no GPU: an answer can take over a minute.
+      LLM_TIMEOUT_SECONDS: "150"
       JWT_SECRET: ci-test-secret-not-for-production
     steps:
       - uses: actions/checkout@v4
@@ -91,7 +93,7 @@ jobs:
         run: >-
           pytest tests/ -v --tb=short --timeout=60
           --ignore=tests/test_embedding.py
-        timeout-minutes: 10
+        timeout-minutes: 20
 
   frontend:
     runs-on: ubuntu-latest

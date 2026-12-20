@@ -10,12 +10,9 @@ CACHE_TTL = 3600
 CACHE_PREFIX = "query_cache:"
 
 
-def _cache_key(document_id: str, query: str) -> str:
+def _cache_key(document_id: str, query: str, learning_level: str = "default") -> str:
     normalized = query.strip().lower()
-    h = hashlib.sha256(f"{document_id}:{normalized}".encode()).hexdigest()[:16]
-    # document_id stays a plain prefix (not folded into the hash) so cached
-    # answers for one document can be found and cleared -- by a delete or a
-    # reindex -- without knowing every query string that was ever cached.
+    h = hashlib.sha256(f"{document_id}:{learning_level}:{normalized}".encode()).hexdigest()[:16]
     return f"{CACHE_PREFIX}{document_id}:{h}"
 
 
@@ -36,8 +33,9 @@ async def get_cached_response(
     redis_client: aioredis.Redis,
     document_id: str,
     query: str,
+    learning_level: str = "default",
 ) -> dict | None:
-    key = _cache_key(document_id, query)
+    key = _cache_key(document_id, query, learning_level)
     try:
         data = await redis_client.get(key)
         if data:
@@ -54,8 +52,9 @@ async def set_cached_response(
     document_id: str,
     query: str,
     response: dict,
+    learning_level: str = "default",
 ) -> None:
-    key = _cache_key(document_id, query)
+    key = _cache_key(document_id, query, learning_level)
     try:
         await redis_client.setex(key, CACHE_TTL, json.dumps(response, default=str))
     except Exception:

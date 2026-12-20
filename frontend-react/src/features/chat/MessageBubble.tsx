@@ -105,7 +105,11 @@ function Answer({ message, isLast, actions }: { message: Message; isLast: boolea
           <p className="flex items-center gap-2 text-sm font-bold">
             <Lightbulb aria-hidden className="size-4" /> Check your understanding
           </p>
-          <p className="mt-1 font-reading">{message.followUp}</p>
+          <div className="mt-1">
+            <Suspense fallback={<p>{message.followUp}</p>}>
+              <Markdown text={message.followUp} onPage={onPage} />
+            </Suspense>
+          </div>
           {isLast && (
             <Button variant="secondary" size="sm" className="mt-3" onClick={() => onAsk(message.followUp!)}>
               Show me the answer

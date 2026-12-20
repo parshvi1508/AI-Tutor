@@ -8,6 +8,7 @@ import type { Citation } from '../../lib/types'
 function usePdfUrl(documentId: string, wanted: boolean) {
   const [url, setUrl] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const [missing, setMissing] = useState(false)
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
@@ -22,8 +23,9 @@ function usePdfUrl(documentId: string, wanted: boolean) {
       },
       (err: Error) => {
         if (cancelled) return
-        const missing = err instanceof ApiError && err.status === 404
-        setError(missing ? 'The original PDF is no longer stored, so this page cannot be shown.' : err.message)
+        const gone = err instanceof ApiError && err.status === 404
+        setMissing(gone)
+        setError(gone ? 'The original PDF is no longer stored, so this page cannot be shown.' : err.message)
       },
     )
     return () => {
@@ -36,7 +38,7 @@ function usePdfUrl(documentId: string, wanted: boolean) {
     setError('')
     setAttempt((n) => n + 1)
   }
-  return { url, error, retry }
+  return { url, error, retry: missing ? undefined : retry }
 }
 
 /** The cited passage and the original PDF page it came from. */
@@ -86,7 +88,7 @@ export function SourcePanel({
         ) : (
           <>
             {passage?.relevant_text && (
-              <blockquote className="max-h-44 shrink-0 overflow-y-auto whitespace-pre-line rounded-xl bg-mint p-4 font-reading text-sm leading-relaxed">
+              <blockquote className="max-h-44 shrink-0 overflow-y-auto rounded-xl bg-mint p-4 font-reading text-sm leading-relaxed">
                 {passage.relevant_text.trim()}…
               </blockquote>
             )}

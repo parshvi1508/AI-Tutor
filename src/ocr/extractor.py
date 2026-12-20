@@ -27,29 +27,34 @@ def _page_has_text_layer(page: fitz.Page) -> bool:
     return len(text) > 50
 
 
+def _line_box(line: dict, block: int) -> BoundingBox | None:
+    spans = [s for s in line["spans"] if s["text"].strip()]
+    if not spans:
+        return None
+    x0, y0, x1, y1 = line["bbox"]
+    return BoundingBox(
+        x=x0,
+        y=y0,
+        w=x1 - x0,
+        h=y1 - y0,
+        text="".join(s["text"] for s in line["spans"]),
+        font_size=max(spans, key=lambda s: len(s["text"]))["size"],
+        bold=all(s["flags"] & fitz.TEXT_FONT_BOLD or "bold" in s["font"].lower() for s in spans),
+        block=block,
+    )
+
+
 def _extract_pymupdf_page(page: fitz.Page, page_num: int) -> RawPage:
     raw_text = page.get_text("text")
-    blocks = page.get_text("dict")["blocks"]
-    bboxes: list[BoundingBox] = []
-    for block in blocks:
-        if block.get("type") != 0:
-            continue
-        for line in block.get("lines", []):
-            for span in line.get("spans", []):
-                bbox = span["bbox"]
-                bboxes.append(
-                    BoundingBox(
-                        x=bbox[0],
-                        y=bbox[1],
-                        w=bbox[2] - bbox[0],
-                        h=bbox[3] - bbox[1],
-                        text=span["text"],
-                    )
-                )
+    lines = [
+        _line_box(line, number)
+        for number, block in enumerate(page.get_text("dict")["blocks"])
+        for line in block.get("lines", [])
+    ]
     return RawPage(
         page_number=page_num,
         raw_text=raw_text,
-        bounding_boxes=bboxes,
+        bounding_boxes=[box for box in lines if box],
         ocr_confidence=None,
         ocr_engine=OcrEngine.PYMUPDF_TEXT_LAYER,
     )

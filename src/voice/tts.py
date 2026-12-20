@@ -1,7 +1,9 @@
+import asyncio
 import io
 import logging
 import re
 import struct
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +15,7 @@ from src.voice.runtime import VoiceWorkerError, voice_runtime
 logger = logging.getLogger(__name__)
 
 MAX_TEXT_LENGTH = 5000
-SYNTHESIZE_TIMEOUT = 300.0
+SEGMENT_TIMEOUT = 60.0
 
 _LATEX_MARKER = re.compile(r"\[LaTeX:.*?\]", re.DOTALL)
 
@@ -63,20 +65,10 @@ def _load_kokoro(model_path: str | None, voices_path: str | None) -> None:
         _kokoro = Kokoro.from_session(BoundedSession(model_path), voices_path)
 
 
-def _synthesize_in_worker(
-    model_path: str | None, voices_path: str | None, voice: str, segments: list[str]
-) -> TTSResult:
-    import numpy as np
-
+def _synthesize_in_worker(model_path: str | None, voices_path: str | None, voice: str, segment: str) -> Any:
+    """Returns (float samples, sample rate)."""
     _load_kokoro(model_path, voices_path)
-    parts = [_kokoro.create(segment, voice=voice, speed=1.0) for segment in segments]
-    samples, sample_rate = np.concatenate([audio for audio, _ in parts]), parts[0][1]
-    return TTSResult(
-        audio_bytes=_samples_to_wav(samples, sample_rate),
-        format="wav",
-        duration_seconds=len(samples) / sample_rate,
-        sample_rate=sample_rate,
-    )
+    return _kokoro.create(segment, voice=voice, speed=1.0)
 
 
 class TextToSpeech:
@@ -92,32 +84,49 @@ class TextToSpeech:
     @property
     def available(self) -> bool:
         try:
-            voice_runtime.call("tts", _load_kokoro, self._files, SYNTHESIZE_TIMEOUT)
+            voice_runtime.call("tts", _load_kokoro, self._files, SEGMENT_TIMEOUT)
             return True
         except VoiceWorkerError:
             logger.exception("Kokoro unavailable")
             return False
 
-    async def synthesize(self, text: str) -> TTSResult | None:
+    async def synthesize(self, text: str, abandoned: Callable[[], Awaitable[bool]] | None = None) -> TTSResult | None:
+        """`abandoned` is asked between segments. Speech is slow and the worker
+        is shared, so audio nobody is waiting for must not hold it."""
         text = _strip_latex_for_speech(text)
         if len(text) > MAX_TEXT_LENGTH:
             text = text[:MAX_TEXT_LENGTH] + "..."
-        segments = split_for_speech(text)
-        if not segments:
-            return None
 
-        import asyncio
-
-        from src.api.deps import thread_pool
-
-        args = (*self._files, self._voice, segments)
+        parts = []
         try:
-            return await asyncio.get_running_loop().run_in_executor(
-                thread_pool, voice_runtime.call, "tts", _synthesize_in_worker, args, SYNTHESIZE_TIMEOUT
-            )
+            for segment in split_for_speech(text):
+                if abandoned and await abandoned():
+                    return None
+                parts.append(await self._speak(segment))
         except VoiceWorkerError:
             logger.exception("TTS synthesis failed")
             return None
+        return _join(parts) if parts else None
+
+    async def _speak(self, segment: str) -> Any:
+        from src.api.deps import thread_pool
+
+        args = (*self._files, self._voice, segment)
+        return await asyncio.get_running_loop().run_in_executor(
+            thread_pool, voice_runtime.call, "tts", _synthesize_in_worker, args, SEGMENT_TIMEOUT
+        )
+
+
+def _join(parts: list[Any]) -> TTSResult:
+    import numpy as np
+
+    samples, sample_rate = np.concatenate([audio for audio, _ in parts]), parts[0][1]
+    return TTSResult(
+        audio_bytes=_samples_to_wav(samples, sample_rate),
+        format="wav",
+        duration_seconds=len(samples) / sample_rate,
+        sample_rate=sample_rate,
+    )
 
 
 def _samples_to_wav(samples, sample_rate: int) -> bytes:

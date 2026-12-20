@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: aitutor-api
+    name: AI-Tutor
     runtime: docker
     dockerfilePath: ./Dockerfile
     healthCheckPath: /v1/health

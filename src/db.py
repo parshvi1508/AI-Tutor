@@ -188,7 +188,7 @@ async def complete_document(pool: asyncpg.Pool, document_id: UUID) -> None:
     await pool.execute(
         """
         UPDATE documents
-        SET processing_status = 'completed', worker_id = NULL, lease_expires_at = NULL
+        SET processing_status = 'completed', error_message = NULL, worker_id = NULL, lease_expires_at = NULL
         WHERE document_id = $1
         """,
         document_id,

@@ -22,7 +22,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-LLM_TIMEOUT = 30.0
 # Overall budget for a single stream: covers a slow/stalled provider
 # connection that neither errors nor sends chunks, which llm_client's own
 # per-call timeout does not catch once streaming has started.
@@ -74,7 +73,7 @@ async def stream_response(
             max_tokens=RESPONSE_RESERVE,
             temperature=0.3,
             stream=True,
-            timeout=LLM_TIMEOUT,
+            timeout=settings.LLM_TIMEOUT_SECONDS,
         )
     except RateLimitError:
         logger.exception("LLM provider quota exhausted")
@@ -110,6 +109,10 @@ async def stream_response(
         # persist (no completed exchange happened), just stop cleanly.
         logger.info("Client disconnected mid-stream for document %s", document_id)
         raise
+
+    if not full_text.strip():
+        full_text = "Unable to generate a response. Please try rephrasing your question."
+        yield _sse("llm_chunk", {"text": full_text})
 
     tokens_used = TokenUsage(prompt=prompt_tokens, completion=completion_tokens)
     final = finalize_response(full_text, chunks, tokens_used)
