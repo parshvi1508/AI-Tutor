@@ -29,10 +29,13 @@ export function parseDraft(raw: string): Sections {
 export const fromSummary = (s: AnswerSummary, draft: Message): Message => ({
   ...draft,
   state: undefined,
+  result: s,
+  mode: s.mode,
+  citations: s.citations ?? draft.citations,
   text: s.answer ?? draft.text,
   explanation: s.explanation ?? draft.explanation,
-  example: s.example ?? draft.example,
-  followUp: s.follow_up_question ?? draft.followUp,
+  example: s.example === undefined ? draft.example : s.example,
+  followUp: s.follow_up_question === undefined ? draft.followUp : s.follow_up_question,
   grounding: s.grounding_status,
 })
 

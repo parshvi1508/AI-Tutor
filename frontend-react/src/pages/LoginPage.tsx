@@ -1,6 +1,7 @@
 import { ArrowRight, BookOpen, Eye, EyeOff, MessageCircle, Mic, Sparkles } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import { Navigate } from 'react-router-dom'
+import { Legal } from '../components/Legal'
 import { Brand } from '../components/Brand'
 import { Button, IconButton } from '../components/ui/Button'
 import { Notice } from '../components/ui/Feedback'
@@ -58,6 +59,7 @@ function AuthForm() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [visible, setVisible] = useState(false)
+  const [accepted, setAccepted] = useState(false)
   const [checked, setChecked] = useState(false)
   const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
@@ -66,11 +68,12 @@ function AuthForm() {
   async function submit(e: FormEvent) {
     e.preventDefault()
     setChecked(true)
-    if (errors.email || errors.password) return
+    if (errors.email || errors.password || (isNew && !accepted)) return
     setFailure('')
     setBusy(true)
     try {
-      await (isNew ? register : login)(email.trim(), password)
+      if (isNew) await register(email.trim(), password, accepted)
+      else await login(email.trim(), password)
     } catch (err) {
       setFailure(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
     } finally {
@@ -79,6 +82,7 @@ function AuthForm() {
   }
 
   function switchMode() {
+    setAccepted(false)
     setIsNew((v) => !v)
     setChecked(false)
     setFailure('')
@@ -89,7 +93,7 @@ function AuthForm() {
       <div>
         <h2 className="font-display text-3xl">{isNew ? 'Create your account' : 'Welcome back'}</h2>
         <p className="mt-1 text-sm text-muted">
-          {isNew ? 'All you need next is a PDF textbook.' : 'Sign in to open your textbooks.'}
+          {isNew ? 'All you need next is a textbook PDF or image.' : 'Sign in to open your textbooks.'}
         </p>
       </div>
       {failure && <Notice>{failure}</Notice>}
@@ -114,6 +118,14 @@ function AuthForm() {
           </IconButton>
         }
       />
+      {isNew && <>
+        <Legal />
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" required checked={accepted} onChange={e => setAccepted(e.target.checked)} />
+          I agree to the Terms of Service
+        </label>
+        {checked && !accepted && <p role="alert">Accept the terms to create an account.</p>}
+      </>}
       <Button type="submit" size="lg" className="w-full" loading={busy}>
         {isNew ? 'Create account' : 'Sign in'}
       </Button>

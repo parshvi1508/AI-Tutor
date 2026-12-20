@@ -39,8 +39,10 @@ export function writeTokens(tokens: AuthTokens | null) {
 
 async function send(path: string, init: RequestInit): Promise<Response> {
   try {
+    if (!init.signal) init.signal = AbortSignal.timeout(90000)
     return await fetch(`${BASE}${path}`, init)
   } catch (err) {
+    if (err instanceof DOMException && err.name === 'TimeoutError') throw new ApiError('ELYRA took too long to respond. Please retry.', 408)
     if (err instanceof DOMException && err.name === 'AbortError') throw err
     throw new ApiError('Could not reach ELYRA. Check your connection and try again.', 0)
   }
@@ -113,8 +115,11 @@ const json = async <T>(path: string, init?: RequestInit): Promise<T> => (await a
 
 export const api = {
   login: (email: string, password: string) => authenticate('login', email, password),
-  register: (email: string, password: string, acceptedTerms = true) =>
+  register: (email: string, password: string, acceptedTerms: boolean) =>
     authenticate('register', email, password, { accepted_terms: acceptedTerms }),
+  legal: (kind: 'terms' | 'privacy') => json<{ title: string; content: string; effective_date: string }>(`/v1/legal/${kind}`),
+  deleteAccount: async () => { await authFetch('/v1/auth/account', { method: 'DELETE' }) },
+  diagnostics: () => json<{ stt: string; tts: string; llm: string }>('/v1/health/deep'),
   me: () => json<User>('/v1/auth/me'),
 
   listDocuments: async () => (await json<{ documents: Textbook[] }>('/v1/documents')).documents,
@@ -138,6 +143,8 @@ export const api = {
       xhr.open('POST', `${BASE}/v1/documents/upload`)
       xhr.setRequestHeader('Authorization', `Bearer ${readTokens()?.access_token ?? ''}`)
       xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total)
+      xhr.timeout = 180000
+      xhr.ontimeout = () => reject(new ApiError('Upload timed out. Check your library before retrying.', 408))
       xhr.onerror = () => reject(new ApiError('The upload was interrupted. Check your connection and try again.', 0))
       xhr.onload = () => {
         let body: Partial<UploadResult> & { message?: string } = {}
@@ -155,22 +162,22 @@ export const api = {
   },
 
   async askStream(
-    body: { document_id: string; query: string; session_id: string; learning_level: string },
+    body: { document_id: string; query: string; session_id: string; mode: import("./types").TutorMode; learning_level: string },
     signal: AbortSignal,
   ): Promise<AsyncGenerator<ServerEvent>> {
     const res = await authFetch('/v1/query/stream', { method: 'POST', body: JSON.stringify(body), signal })
     return readEvents(res.body!)
   },
 
-  async transcribe(audio: Blob): Promise<TranscriptionResult> {
+  async transcribe(audio: Blob, signal: AbortSignal): Promise<TranscriptionResult> {
     const form = new FormData()
     form.append('audio', audio, audio.type.includes('mp4') ? 'recording.m4a' : 'recording.webm')
-    return json('/v1/voice/transcribe', { method: 'POST', body: form })
+    return json('/v1/voice/transcribe', { method: 'POST', body: form, signal: AbortSignal.any([signal, AbortSignal.timeout(90000)]) })
   },
 
   /** Null when the server has no speech model available. */
   async synthesize(text: string, signal: AbortSignal): Promise<Blob | null> {
-    const res = await authFetch('/v1/voice/synthesize', { method: 'POST', body: JSON.stringify({ text }), signal })
+    const res = await authFetch('/v1/voice/synthesize', { method: 'POST', body: JSON.stringify({ text }), signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]) })
     return res.headers.get('content-type')?.includes('audio') ? res.blob() : null
   },
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '../../lib/api'
 import { getPreferences } from '../../lib/preferences'
-import type { AnswerSummary, Citation } from '../../lib/types'
+import type { AnswerSummary, Citation, TutorMode } from '../../lib/types'
 import { fromSummary, parseDraft } from './answer'
 import { isPending, loadConversation, newConversation, saveConversation, type Message } from './conversations'
 
@@ -30,7 +30,7 @@ export function useChat(documentId: string) {
   }, [])
 
   const ask = useCallback(
-    async (question: string) => {
+    async (question: string, mode: TutorMode = 'answer') => {
       const query = question.trim()
       if (!query || latest.current.some(isPending)) return
       const abort = new AbortController()
@@ -41,7 +41,7 @@ export function useChat(documentId: string) {
 
       update((all) => [
         ...all,
-        { id: crypto.randomUUID(), role: 'user', text: query },
+        { id: crypto.randomUUID(), role: 'user', text: query, mode },
         { id, role: 'assistant', text: '', state: 'searching' },
       ])
 
@@ -50,8 +50,8 @@ export function useChat(documentId: string) {
       let finished = false
       try {
         const events = await api.askStream(
-          { document_id: documentId, query, session_id: sessionId, learning_level: getPreferences().level },
-          abort.signal,
+          { document_id: documentId, query, mode, session_id: sessionId, learning_level: getPreferences().level },
+          AbortSignal.any([abort.signal, AbortSignal.timeout(180000)]),
         )
         for await (const { event, data } of events) {
           if (event === 'retrieval_done') patch((m) => ({ ...m, state: 'writing' }))
@@ -64,7 +64,8 @@ export function useChat(documentId: string) {
             throw new ApiError((data.message as string) || 'The tutor could not answer that.', 503)
           } else if (event === 'done') {
             finished = true
-            patch((m) => ({ ...fromSummary(data as AnswerSummary, m), citations }))
+            patch((m) => fromSummary(data as AnswerSummary, { ...m, citations }))
+            break
           }
         }
         if (!finished) throw new ApiError('The connection dropped before the answer was complete.', 0)
@@ -85,7 +86,7 @@ export function useChat(documentId: string) {
     const question = latest.current.findLast((m) => m.role === 'user')
     if (!question) return
     update((all) => all.slice(0, all.indexOf(question)))
-    void ask(question.text)
+    void ask(question.text, question.mode)
   }, [ask, update])
 
   const clear = useCallback(() => {

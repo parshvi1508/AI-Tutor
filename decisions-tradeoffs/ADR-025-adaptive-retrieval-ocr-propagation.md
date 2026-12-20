@@ -27,7 +27,10 @@ JOIN the `pages` table in both `_semantic_search` and `_keyword_search` SQL
 queries to pull `MIN(ocr_confidence)` across a chunk's source pages. This
 confidence flows into `RetrievalResult.ocr_confidence`, then into
 `QueryResponse.ocr_confidence_warnings` as a list of human-readable strings
-for chunks below 0.7 confidence.
+for affected pages. Both searches also return the exact page numbers below
+LOW_CONFIDENCE_OCR_THRESHOLD (default 0.6), matching the processing status
+endpoint. A chunk minimum cannot identify which page needs review. Missing
+measurements never generate warnings.
 
 ## Alternatives considered
 1. **ML-based strategy selector**: Requires training data. Deferred per

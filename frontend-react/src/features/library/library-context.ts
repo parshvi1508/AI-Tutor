@@ -17,4 +17,4 @@ export function useLibrary(): LibraryState {
 }
 
 export const isWorking = (t: Textbook) => t.status === 'pending' || t.status === 'processing'
-export const displayTitle = (filename: string) => filename.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim()
+export const displayTitle = (filename: string) => filename.replace(/\.(pdf|jpe?g|png|tiff?)$/i, '').replace(/[_-]+/g, ' ').trim()

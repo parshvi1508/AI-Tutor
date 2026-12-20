@@ -277,3 +277,49 @@ async def test_outline_lists_headings_in_order_for_owner_only(app_client, db_poo
 
     assert (await app_client.get(f"/v1/documents/{doc_id}/outline", headers=other)).status_code == 403
     assert (await app_client.get(f"/v1/documents/{doc_id}/outline")).status_code == 401
+
+
+async def test_tiff_upload_duplicate_and_private_viewer(app_client, monkeypatch, tmp_path):
+    from io import BytesIO
+    from unittest.mock import AsyncMock
+
+    import pymupdf
+    from PIL import Image
+
+    from src.api import routes
+
+    monkeypatch.setattr(routes.settings, "PDF_STORAGE_DIR", str(tmp_path))
+    process = AsyncMock()
+    monkeypatch.setattr(routes, "_process_with_timeout", process)
+    headers = await _auth_headers(app_client, "scan@example.com")
+    other = await _auth_headers(app_client, "other_scan@example.com")
+    stream = BytesIO()
+    Image.new("RGB", (60, 60), "red").save(
+        stream, format="TIFF", save_all=True, append_images=[Image.new("RGB", (60, 60), "blue")]
+    )
+
+    async def upload(name, auth):
+        return await app_client.post(
+            "/v1/documents/upload", files={"file": (name, stream.getvalue(), "image/tiff")}, headers=auth
+        )
+
+    assert (await upload("bad.jpg", headers)).status_code == 400
+    response = await upload("scan.TIF", headers)
+    assert response.status_code == 202
+    doc = response.json()["document_id"]
+    duplicate = await upload("copy.tiff", headers)
+    assert duplicate.status_code == 409 and duplicate.json()["document_id"] == doc
+    process.assert_awaited_once()
+    url = f"/v1/documents/{doc}/file"
+    assert (await app_client.get(url, headers=other)).status_code == 403
+    file = await app_client.get(url, headers=headers)
+    assert file.status_code == 200
+    with pymupdf.open(stream=file.content, filetype="pdf") as pdf:
+        assert len(pdf) == 2
+    assert (await upload("scan.tif", other)).json()["document_id"] != doc
+
+
+async def test_short_unrelated_claim_not_supported():
+    from src.tutor.grounding import _content_overlap
+
+    assert _content_overlap("Mars", "A textbook about oceans.") == 0

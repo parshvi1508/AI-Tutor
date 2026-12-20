@@ -22,7 +22,7 @@ export function OutlinePanel({
       {status === 'loading' && <p className="px-5 text-sm text-muted">Loading chapters</p>}
       {status !== 'loading' && headings.length === 0 && (
         <p className="px-5 text-sm leading-relaxed text-muted">
-          No chapter headings were found in this PDF. You can still ask about anything in it.
+          No chapter headings were found in this document. You can still ask about anything in it.
         </p>
       )}
       <ol className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 pb-4">

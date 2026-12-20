@@ -86,15 +86,27 @@ export function useSpeech() {
       player.onended = () => finish(resolve)
       player.onerror = () => finish(() => reject(new Error('Playback failed')))
       signal.addEventListener('abort', () => finish(resolve), { once: true })
-      player.play().then(() => setState('playing'), reject)
+      player.play().then(() => {
+        if (!signal.aborted) setState('playing')
+      }, () => finish(() => reject(new Error('Playback blocked'))))
     })
 
   /** Resolves to whether the device actually spoke. */
-  const speakOnDevice = (text: string, onStart: () => void) =>
+  const speakOnDevice = (text: string, signal: AbortSignal, onStart: () => void) =>
     new Promise<boolean>((resolve) => {
       if (!hasDeviceVoice()) return resolve(false)
       let started = false
+      const timer = setTimeout(() => {
+        if (!started && !signal.aborted) {
+          deviceVoiceBroken = true
+          window.speechSynthesis.cancel()
+          resolve(false)
+        }
+      }, 5000)
+      signal.addEventListener('abort', () => { clearTimeout(timer); resolve(false) }, { once: true })
       const finish = () => {
+        clearTimeout(timer)
+        if (signal.aborted) return resolve(false)
         deviceVoiceBroken ||= !started
         resolve(started)
       }
@@ -102,6 +114,8 @@ export function useSpeech() {
       utterance.lang = 'en'
       utterance.rate = getPreferences().speed
       utterance.onstart = () => {
+        clearTimeout(timer)
+        if (signal.aborted) return
         started = true
         setDeviceVoice(true)
         setState('playing')
@@ -136,7 +150,7 @@ export function useSpeech() {
           let blob = await inTime(next, i === 0 ? FIRST_WAIT_MS : NEXT_WAIT_MS)
           if (signal.aborted) return
           if (!blob) {
-            const spoken = await speakOnDevice(parts.slice(i).join(' '), () => requests.abort())
+            const spoken = await speakOnDevice(parts.slice(i).join(' '), signal, () => requests.abort())
             if (signal.aborted) return
             if (spoken) break
             blob = (await next) ?? (await fetchPart(i))
@@ -144,7 +158,13 @@ export function useSpeech() {
             if (!blob) throw new Error('No voice available')
           }
           next = fetchPart(i + 1)
-          await playBlob(blob, signal)
+          try {
+            await playBlob(blob, signal)
+          } catch (error) {
+            if (signal.aborted) return
+            if (await speakOnDevice(parts.slice(i).join(' '), signal, () => requests.abort())) break
+            throw error
+          }
           if (signal.aborted) return
           if (i + 1 < parts.length) setState('loading')
         }
@@ -163,7 +183,7 @@ export function useSpeech() {
       setState('paused')
     } else if (state === 'paused') {
       if (deviceVoice) window.speechSynthesis.resume()
-      else void audio.current?.play()
+      else void audio.current?.play().catch(() => { stop(); setState('error') })
       setState('playing')
     }
   }

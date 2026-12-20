@@ -8,7 +8,7 @@ import { AuthProvider } from './lib/auth'
 import { DashboardPage } from './pages/DashboardPage'
 import { LearnPage } from './pages/LearnPage'
 import { LoginPage } from './pages/LoginPage'
-import { hasSeenOnboarding } from './pages/OnboardingPage'
+import { hasSeenOnboarding } from './lib/onboarding'
 
 const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })))
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))

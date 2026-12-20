@@ -61,7 +61,7 @@ class TestPromptBuilding:
 class TestGrounding:
     async def test_valid_citations(self):
         chunks = [_chunk([1, 2]), _chunk([3])]
-        response = "As stated [Page 1] and also [Page 3]."
+        response = "Sample textbook content [Page 1] and also [Page 3]."
         result = await check_grounding(response, chunks)
         assert not result.has_ungrounded_citations
         assert len(result.valid_citations) == 2
@@ -75,7 +75,7 @@ class TestGrounding:
 
     async def test_mixed_citations(self):
         chunks = [_chunk([5])]
-        response = "Valid [Page 5] and invalid [Page 50]."
+        response = "Sample textbook content [Page 5] and invalid [Page 50]."
         result = await check_grounding(response, chunks)
         assert result.has_ungrounded_citations
         assert len(result.valid_citations) == 1

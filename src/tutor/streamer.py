@@ -11,7 +11,7 @@ from openai import AsyncOpenAI, RateLimitError
 from openai.types.chat import ChatCompletionMessageParam
 
 from src.config import settings
-from src.models.query import TokenUsage
+from src.models.query import QueryResponse, TokenUsage, TutorMode
 from src.tutor.prompt import RESPONSE_RESERVE, _encoder, build_prompt
 from src.tutor.responder import finalize_response
 
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Overall budget for a single stream: covers a slow/stalled provider
+# Maximum wait between chunks. Covers a slow/stalled provider
 # connection that neither errors nor sends chunks, which llm_client's own
 # per-call timeout does not catch once streaming has started.
 STREAM_TIMEOUT = 60.0
@@ -43,6 +43,7 @@ async def stream_response(
     document_id: UUID | None = None,
     session_id: str | None = None,
     learning_level: str | None = None,
+    mode: TutorMode | None = None,
 ) -> AsyncIterator[str]:
     yield _sse(
         "retrieval_done",
@@ -54,17 +55,13 @@ async def stream_response(
 
     if not chunks:
         yield _sse("llm_chunk", {"text": "No relevant content found in this textbook."})
-        yield _sse(
-            "done",
-            {
-                "grounding_status": "insufficient",
-                "insufficient_evidence": True,
-                "tokens_used": {"prompt": 0, "completion": 0},
-            },
-        )
+        yield _sse("done", QueryResponse.no_evidence(mode).model_dump())
         return
 
-    messages, prompt_tokens = build_prompt(query, chunks, history=history, learning_level=learning_level)
+    supplied: list[RetrievalResult] = []
+    messages, prompt_tokens = build_prompt(
+        query, chunks, history=history, learning_level=learning_level, mode=mode, supplied=supplied
+    )
 
     try:
         stream = await llm_client.chat.completions.create(
@@ -98,12 +95,15 @@ async def stream_response(
             if delta and delta.content:
                 full_text += delta.content
                 completion_tokens += len(_encoder.encode(delta.content))
-                yield _sse("llm_chunk", {"text": delta.content})
+                if mode != "quiz":
+                    yield _sse("llm_chunk", {"text": delta.content})
     except TimeoutError:
         logger.error("LLM stream stalled past %ss", STREAM_TIMEOUT)
         yield _sse("error", {"message": "Response generation timed out"})
-        if not full_text:
-            return
+        return
+    except Exception:
+        yield _sse("error", {"message": "The stream was interrupted. Please retry."})
+        return
     except asyncio.CancelledError:
         # Client disconnected mid-stream: nothing to send, nothing to
         # persist (no completed exchange happened), just stop cleanly.
@@ -111,11 +111,16 @@ async def stream_response(
         raise
 
     if not full_text.strip():
-        full_text = "Unable to generate a response. Please try rephrasing your question."
-        yield _sse("llm_chunk", {"text": full_text})
+        yield _sse("error", {"message": "The tutor returned an empty response. Please try again."})
+        return
 
     tokens_used = TokenUsage(prompt=prompt_tokens, completion=completion_tokens)
-    final = await finalize_response(full_text, chunks, tokens_used, llm_client, redis_client)
+    try:
+        final = await finalize_response(full_text, supplied, tokens_used, llm_client, redis_client, mode)
+    except Exception:
+        logger.exception("Failed to finalize tutor response")
+        yield _sse("error", {"message": "Could not finalize this answer. Please retry."})
+        return
 
     for c in final.citations:
         yield _sse("citation", c.model_dump())
@@ -125,15 +130,4 @@ async def stream_response(
 
         await store_exchange(redis_client, user_id, document_id, session_id, query, final.answer)
 
-    yield _sse(
-        "done",
-        {
-            "answer": final.answer,
-            "explanation": final.explanation,
-            "example": final.example,
-            "follow_up_question": final.follow_up_question,
-            "grounding_status": final.grounding_status,
-            "insufficient_evidence": final.insufficient_evidence,
-            "tokens_used": final.tokens_used.model_dump(),
-        },
-    )
+    yield _sse("done", final.model_dump())

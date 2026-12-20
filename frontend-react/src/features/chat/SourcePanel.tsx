@@ -46,17 +46,20 @@ export function SourcePanel({
   documentId,
   page,
   citations,
+  evidence,
   onClose,
 }: {
   documentId: string
   page: number | null
   citations: Citation[]
+  evidence?: import('../../lib/types').AnswerSummary['evidence']
   onClose: () => void
 }) {
   const [opened, setOpened] = useState(page !== null)
   if (page !== null && !opened) setOpened(true)
   const { url, error, retry } = usePdfUrl(documentId, opened)
   const passage = citations.find((c) => page !== null && c.page_numbers.includes(page))
+  const excerpt = evidence?.find(item => passage ? item.chunk_id === passage.chunk_id : page !== null && item.source_pages.includes(page))
   const target = url && page !== null ? `${url}#page=${page}` : null
 
   return (
@@ -87,9 +90,12 @@ export function SourcePanel({
           </EmptyState>
         ) : (
           <>
-            {passage?.relevant_text && (
+            {excerpt && <p className="text-sm">{[...new Set([excerpt.chapter, excerpt.parent_heading])].filter(Boolean).join(' · ')}</p>}
+            {page !== null && excerpt?.low_ocr_pages.includes(page) &&
+              <p className="rounded-lg bg-peach/25 p-2 text-sm">Low OCR confidence on page {page}. Check the scan below.</p>}
+            {(excerpt || passage?.relevant_text) && (
               <blockquote className="max-h-44 shrink-0 overflow-y-auto rounded-xl bg-mint p-4 font-reading text-sm leading-relaxed">
-                {passage.relevant_text.trim()}…
+                {excerpt?.content ?? passage?.relevant_text}
               </blockquote>
             )}
             {error && <Notice onRetry={retry}>{error}</Notice>}

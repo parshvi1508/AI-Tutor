@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, TypedDict, cast
 
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
 from src.config import settings
-from src.models.query import QueryResponse, QuizQuestion, RetrievalScore, TokenUsage
+from src.models.query import QueryResponse, QuizQuestion, TokenUsage, TutorMode
 from src.tutor.grounding import (
     check_grounding,
     check_prompt_injection,
@@ -16,6 +16,7 @@ from src.tutor.grounding import (
     normalize_page_references,
     strip_ungrounded_citations,
 )
+from src.tutor.inspection import evidence_for, scores_for, warnings_for
 from src.tutor.prompt import RESPONSE_RESERVE, build_prompt
 
 if TYPE_CHECKING:
@@ -24,6 +25,14 @@ if TYPE_CHECKING:
     from src.retrieval.searcher import RetrievalResult
 
 logger = logging.getLogger(__name__)
+
+
+class Sections(TypedDict):
+    answer: str
+    explanation: list[str]
+    example: str | None
+    follow_up: str | None
+
 
 GENERIC_REJECTION = (
     "I can only help with questions about your textbook. Please ask a question related to the textbook content."
@@ -36,10 +45,13 @@ async def generate_response(
     llm_client: AsyncOpenAI,
     history: list[dict[str, str]] | None = None,
     learning_level: str | None = None,
-    mode: str | None = None,
+    mode: TutorMode | None = None,
     redis_client: aioredis.Redis | None = None,
 ) -> QueryResponse:
-    messages, prompt_tokens = build_prompt(query, chunks, history=history, learning_level=learning_level, mode=mode)
+    supplied: list[RetrievalResult] = []
+    messages, prompt_tokens = build_prompt(
+        query, chunks, history=history, learning_level=learning_level, mode=mode, supplied=supplied
+    )
 
     from src.observability.tracing import get_tracer
 
@@ -82,7 +94,7 @@ async def generate_response(
         completion=usage.completion_tokens if usage else 0,
     )
 
-    return await finalize_response(response_text, chunks, tokens_used, llm_client, redis_client, mode)
+    return await finalize_response(response_text, supplied, tokens_used, llm_client, redis_client, mode)
 
 
 async def finalize_response(
@@ -91,7 +103,7 @@ async def finalize_response(
     tokens_used: TokenUsage,
     llm_client: AsyncOpenAI | None = None,
     redis_client: aioredis.Redis | None = None,
-    mode: str | None = None,
+    mode: TutorMode | None = None,
 ) -> QueryResponse:
     """Grounding/citation validation and structured-section parsing shared by
     the streaming and non-streaming response paths, so a streamed answer gets
@@ -107,8 +119,9 @@ async def finalize_response(
     response_text = normalize_page_references(response_text)
     grounding = await check_grounding(response_text, chunks, llm_client, redis_client)
 
-    if grounding.has_ungrounded_citations:
-        invalid_pages = {p for c in grounding.invalid_citations for p in c.page_numbers}
+    pages = {p for chunk in chunks for p in chunk.source_pages}
+    invalid_pages = {p for c in grounding.invalid_citations for p in c.page_numbers if p not in pages}
+    if invalid_pages:
         response_text = strip_ungrounded_citations(response_text, invalid_pages)
         response_text += (
             "\n\nNote: Some citations were removed because they referenced pages not found in the provided excerpts."
@@ -122,29 +135,36 @@ async def finalize_response(
             "don't have enough information",
             "not enough information",
             "insufficient information in the provided",
-            "insufficient evidence in the textbook",
+            "insufficient evidence",
+            "not enough evidence",
+            "not enough context",
             "i cannot find enough information",
             "the textbook does not cover",
         ]
     )
 
-    retrieval_scores = [RetrievalScore(chunk_id=c.chunk_id, rrf_score=c.rrf_score) for c in chunks]
-
-    ocr_warnings: list[str] = []
-    LOW_OCR = 0.6
-    for c in chunks:
-        if c.ocr_confidence is not None and c.ocr_confidence < LOW_OCR:
-            pages_str = ", ".join(str(p) for p in c.source_pages)
-            ocr_warnings.append(f"Pages {pages_str}: OCR confidence {c.ocr_confidence:.0%} — text may contain errors")
-
     strategy = chunks[0].retrieval_strategy if chunks else "hybrid"
 
     quiz_questions: list[QuizQuestion] | None = None
     if mode == "quiz":
-        quiz_questions = _parse_quiz(response_text)
-        intro_match = re.match(r"(.*?)(?=Q\d+:)", response_text, re.DOTALL)
-        intro = (intro_match.group(1).strip() if intro_match else "") or "Here's a quiz on this material."
-        parsed = {"answer": intro, "explanation": [], "example": None, "follow_up": None}
+        quiz_questions = [
+            q
+            for q in _parse_quiz(response_text)
+            if q.question
+            and len({v.casefold() for v in q.options}) == 4
+            and all(q.options)
+            and q.page_references
+            and q.explanation
+        ]
+        if not quiz_questions:
+            insufficient = True
+        intro = "Choose one answer per question to see the explanation."
+        parsed: Sections = {
+            "answer": intro if quiz_questions else "I couldn't build a cited quiz. Try a specific section.",
+            "explanation": [],
+            "example": None,
+            "follow_up": None,
+        }
     else:
         parsed = _parse_structured_response(response_text)
 
@@ -159,7 +179,30 @@ async def finalize_response(
     else:
         grounding_status = "supported"
 
+    sections = {
+        k.lower(): v.strip() for k, v in re.findall(r"^##[ \t]+([^\n]+)\n(.*?)(?=^## |\Z)", response_text, re.M | re.S)
+    }
+
+    def items(name: str) -> list[str]:
+        return [
+            re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", line.strip())
+            for line in sections.get(name, "").splitlines()
+            if line.strip()
+        ]
+
+    if mode in ("summary", "step_by_step"):
+        parsed["answer"] = response_text
+    if insufficient and not parsed["follow_up"]:
+        parsed["follow_up"] = "Which chapter or key term should we focus on?"
     return QueryResponse(
+        mode=mode or "answer",
+        invalid_pages=sorted(invalid_pages),
+        evidence=evidence_for(chunks),
+        summary=sections.get("summary", response_text) if mode == "summary" else None,
+        key_points=items("key points") if mode == "summary" else [],
+        topic=sections.get("topic") if mode == "step_by_step" else None,
+        prerequisites=items("prerequisites") if mode == "step_by_step" else [],
+        steps=items("steps") if mode == "step_by_step" else [],
         answer=parsed["answer"],
         explanation=parsed["explanation"],
         example=parsed["example"],
@@ -168,9 +211,9 @@ async def finalize_response(
         grounding_status=grounding_status,
         insufficient_evidence=insufficient,
         tokens_used=tokens_used,
-        retrieval_scores=retrieval_scores,
+        retrieval_scores=scores_for(chunks),
         retrieval_strategy=strategy,
-        ocr_confidence_warnings=ocr_warnings,
+        ocr_confidence_warnings=warnings_for(chunks),
         claim_verifications=grounding.claim_verifications,
         quiz_questions=quiz_questions,
     )
@@ -199,7 +242,9 @@ def _parse_quiz(text: str) -> list[QuizQuestion]:
         options = {letter: match.group(letter).strip() for letter in ("a", "b", "c", "d")}
         answer_letter = match.group("answer").lower()
         question_text = match.group("question")
-        pages = [int(p) for p in re.findall(r"\[Page\s+(\d+)\]", question_text)]
+        pages = [
+            int(p) for p in re.findall(r"\[Page\s+(\d+)\]", question_text + " " + (match.group("explanation") or ""))
+        ]
         questions.append(
             QuizQuestion(
                 question=re.sub(r"\[Page\s+\d+\]", "", question_text).strip(),
@@ -212,8 +257,8 @@ def _parse_quiz(text: str) -> list[QuizQuestion]:
     return questions
 
 
-def _parse_structured_response(text: str) -> dict:
-    sections: dict[str, str | list[str] | None] = {
+def _parse_structured_response(text: str) -> Sections:
+    sections: Sections = {
         "answer": "",
         "explanation": [],
         "example": None,

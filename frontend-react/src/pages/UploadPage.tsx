@@ -3,7 +3,7 @@ import { useState, type DragEvent, type ReactNode } from 'react'
 import { Button, ButtonLink, IconButton } from '../components/ui/Button'
 import { Notice } from '../components/ui/Feedback'
 import { VideoBackdrop } from '../components/ui/VideoBackdrop'
-import { checkPdf, useUpload } from '../features/library/useUpload'
+import { checkDocument, useUpload } from '../features/library/useUpload'
 import type { DocumentStatus } from '../lib/types'
 
 function DropZone({ onFile }: { onFile: (file: File) => void }) {
@@ -28,11 +28,11 @@ function DropZone({ onFile }: { onFile: (file: File) => void }) {
       <span className="flex size-14 items-center justify-center rounded-2xl bg-lavender/40">
         <FileUp aria-hidden className="size-7" strokeWidth={1.5} />
       </span>
-      <span className="mt-4 text-lg font-semibold">{over ? 'Drop it here' : 'Choose a PDF textbook'}</span>
+      <span className="mt-4 text-lg font-semibold">{over ? 'Drop it here' : 'Choose a PDF, JPG, PNG or TIFF'}</span>
       <span className="mt-1 text-sm text-muted">or drag one onto this box. Up to 100 MB and 500 pages.</span>
       <input
         type="file"
-        accept=".pdf,application/pdf"
+        accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff"
         className="sr-only"
         onChange={(e) => {
           if (e.target.files?.[0]) onFile(e.target.files[0])
@@ -104,7 +104,7 @@ export function UploadPage() {
   const unclear = status?.low_confidence_pages ?? 0
 
   function choose(next: File) {
-    const problem = checkPdf(next)
+    const problem = checkDocument(next)
     setError(problem ?? '')
     setFile(problem ? null : next)
   }
@@ -135,7 +135,7 @@ export function UploadPage() {
             <DropZone onFile={choose} />
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-mint px-5 py-4">
               <p className="text-sm">
-                <strong className="font-semibold">No PDF nearby?</strong> Try a three-page sample on algorithms.
+                <strong className="font-semibold">No textbook nearby?</strong> Try a three-page sample on algorithms.
               </p>
               <Button variant="secondary" size="sm" onClick={uploadSample}>
                 <Sparkles aria-hidden className="size-4" /> Use the sample
@@ -195,9 +195,9 @@ export function UploadPage() {
           <div className="space-y-4">
             <Notice>
               <strong className="font-semibold">This textbook could not be read.</strong>
-              <p className="mt-1">{status.error_message || 'The PDF may be damaged or protected.'}</p>
+              <p className="mt-1">{status.error_message || 'The file may be damaged or protected.'}</p>
             </Notice>
-            <Button onClick={startOver}>Choose another PDF</Button>
+            <Button onClick={startOver}>Choose another file</Button>
           </div>
         )}
       </div>

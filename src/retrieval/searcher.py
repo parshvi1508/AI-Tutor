@@ -44,6 +44,8 @@ class RetrievalResult:
     cross_encoder_score: float = 0.0
     ocr_confidence: float | None = None
     retrieval_strategy: str = "hybrid"
+    chapter: str | None = None
+    low_ocr_pages: tuple[int, ...] = ()
 
 
 def _normalize_query(query: str) -> str:
@@ -60,6 +62,14 @@ async def _semantic_search(
         """
         SELECT c.chunk_id, c.content, c.source_pages, c.parent_heading, c.token_count,
                1 - (c.embedding <=> $1::vector) AS semantic_score,
+               (SELECT h.content FROM content_blocks h
+                WHERE h.document_id=c.document_id AND h.block_type='heading'
+                  AND h.content ~* '^(chapter|unit)[[:space:]]+'
+                  AND (h.page_number,h.sequence_order) <= (
+                     SELECT b.page_number,b.sequence_order FROM content_blocks b
+                     WHERE b.block_id=c.source_block_ids[1] AND b.document_id=c.document_id)
+                ORDER BY h.page_number DESC,h.sequence_order DESC LIMIT 1) AS chapter,
+               ARRAY(SELECT page_number FROM pages WHERE document_id=c.document_id AND page_number=ANY(c.source_pages) AND ocr_confidence < $4 ORDER BY page_number) AS low_ocr_pages,
                (SELECT MIN(p.ocr_confidence)
                 FROM pages p
                 WHERE p.document_id = c.document_id
@@ -72,6 +82,7 @@ async def _semantic_search(
         str(query_embedding),
         document_id,
         limit,
+        settings.LOW_CONFIDENCE_OCR_THRESHOLD,
     )
     return [
         RetrievalResult(
@@ -83,6 +94,8 @@ async def _semantic_search(
             keyword_score=0.0,
             rrf_score=0.0,
             token_count=row["token_count"],
+            chapter=row.get("chapter"),
+            low_ocr_pages=tuple(row.get("low_ocr_pages", ())),
             ocr_confidence=float(row["min_ocr_confidence"]) if row["min_ocr_confidence"] is not None else None,
         )
         for row in rows
@@ -102,6 +115,14 @@ async def _keyword_search(
         )
         SELECT c.chunk_id, c.content, c.source_pages, c.parent_heading, c.token_count,
                ts_rank(c.tsvector_content, q.tsq) AS keyword_score,
+               (SELECT h.content FROM content_blocks h
+                WHERE h.document_id=c.document_id AND h.block_type='heading'
+                  AND h.content ~* '^(chapter|unit)[[:space:]]+'
+                  AND (h.page_number,h.sequence_order) <= (
+                     SELECT b.page_number,b.sequence_order FROM content_blocks b
+                     WHERE b.block_id=c.source_block_ids[1] AND b.document_id=c.document_id)
+                ORDER BY h.page_number DESC,h.sequence_order DESC LIMIT 1) AS chapter,
+               ARRAY(SELECT page_number FROM pages WHERE document_id=c.document_id AND page_number=ANY(c.source_pages) AND ocr_confidence < $4 ORDER BY page_number) AS low_ocr_pages,
                (SELECT MIN(p.ocr_confidence)
                 FROM pages p
                 WHERE p.document_id = c.document_id
@@ -115,6 +136,7 @@ async def _keyword_search(
         query,
         document_id,
         limit,
+        settings.LOW_CONFIDENCE_OCR_THRESHOLD,
     )
     return [
         RetrievalResult(
@@ -126,6 +148,8 @@ async def _keyword_search(
             keyword_score=float(row["keyword_score"]),
             rrf_score=0.0,
             token_count=row["token_count"],
+            chapter=row.get("chapter"),
+            low_ocr_pages=tuple(row.get("low_ocr_pages", ())),
             ocr_confidence=float(row["min_ocr_confidence"]) if row["min_ocr_confidence"] is not None else None,
         )
         for row in rows

@@ -8,11 +8,22 @@ const MAX_BYTES = 100 * 1024 * 1024
 const POLL_MS = 1500
 const SAMPLE_URL = '/sample/intro-to-algorithms.pdf'
 
-export function checkPdf(file: File): string | null {
-  if (!file.name.toLowerCase().endsWith('.pdf')) return 'That file is not a PDF. Choose a file ending in .pdf.'
-  if (file.size === 0) return 'That file is empty. Choose another PDF.'
-  if (file.size > MAX_BYTES) return 'That file is over 100 MB. Choose a smaller PDF, or split it into parts.'
+export function checkDocument(file: File): string | null {
+  if (!/\.(pdf|jpe?g|png|tiff?)$/i.test(file.name)) return 'Choose a PDF, JPG, JPEG, PNG or TIFF file.'
+  if (file.size === 0) return 'That file is empty. Choose another file.'
+  if (file.size > MAX_BYTES) return 'That file is over 100 MB. Choose a smaller file, or split it into parts.'
   return null
+}
+
+export async function checkSignature(file: File): Promise<void> {
+  const header = String.fromCharCode(...new Uint8Array(await file.slice(0, 8).arrayBuffer()))
+  const extension = file.name.split('.').pop()?.toLowerCase()
+  const matches = extension === 'pdf' ? header.startsWith('%PDF-')
+    : extension === 'png' ? header === '\x89PNG\r\n\x1a\n'
+    : extension === 'jpg' || extension === 'jpeg' ? header.startsWith('\xff\xd8\xff')
+    : header.startsWith('II*\0') || header.startsWith('MM\0*')
+  const problem = checkDocument(file)
+  if (problem || !matches) throw new Error(problem ?? 'The file contents do not match the extension.')
 }
 
 /** Upload, then live processing status. The document id lives in the URL, so
@@ -32,6 +43,7 @@ export function useUpload() {
       setStatus(null)
       setUploading(0)
       try {
+        await checkSignature(file)
         const { document_id } = await api.uploadDocument(file, setUploading)
         void refresh()
         setParams({ document: document_id }, { replace: true })
@@ -52,7 +64,7 @@ export function useUpload() {
       await upload(new File([await res.blob()], 'Introduction to Algorithms (sample).pdf', { type: 'application/pdf' }))
     } catch {
       setUploading(null)
-      setError('The sample textbook could not be loaded. Try uploading your own PDF.')
+      setError('The sample textbook could not be loaded. Try uploading your own document.')
     }
   }, [upload])
 

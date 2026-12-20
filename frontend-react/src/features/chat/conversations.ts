@@ -1,6 +1,8 @@
 import type { AnswerSummary, Citation } from '../../lib/types'
 
 export interface Message {
+  mode?: AnswerSummary['mode']
+  result?: AnswerSummary
   id: string
   role: 'user' | 'assistant'
   text: string

@@ -18,7 +18,7 @@ import { TextbookCard } from '../features/library/TextbookCard'
 import type { Textbook } from '../lib/types'
 
 const STEPS: { icon: LucideIcon; title: string; text: string }[] = [
-  { icon: FileUp, title: 'Add a textbook', text: 'Upload any PDF, even a scan.' },
+  { icon: FileUp, title: 'Add a textbook', text: 'Upload a PDF or scanned image.' },
   { icon: MessageCircleQuestion, title: 'Ask a question', text: 'Type it, or say it out loud.' },
   { icon: BookOpenCheck, title: 'Check the page', text: 'Answers link to the pages they used.' },
 ]
@@ -47,7 +47,7 @@ function nextStep(ready?: Textbook, working?: Textbook) {
   if (working) {
     return { to: `/upload?document=${working.document_id}`, label: 'See progress', note: `Reading ${displayTitle(working.filename)} now.` }
   }
-  return { to: '/upload', label: 'Add your first textbook', note: 'Upload a PDF and ask it anything. Answers show the pages they used.' }
+  return { to: '/upload', label: 'Add your first textbook', note: 'Upload a PDF or image and ask it anything. Answers show the pages they used.' }
 }
 
 /** One obvious next step, chosen from what the student already has. */
@@ -146,7 +146,7 @@ function Library() {
   if (textbooks.length === 0) {
     return (
       <EmptyState icon={LibraryBig} title="Your library is empty" action={<ButtonLink to="/upload">Add a textbook</ButtonLink>}>
-        Add a PDF, or use the sample textbook to see how ELYRA works.
+        Add a PDF or image, or use the sample textbook to see how ELYRA works.
       </EmptyState>
     )
   }

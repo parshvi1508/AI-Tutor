@@ -22,8 +22,12 @@ Implementation:
   template. `build_prompt()` selects the template based on mode.
 - `generate_response()` and `finalize_response()` pass mode through the
   pipeline.
-- Response models (`QuizResponse`, `SummaryResponse`, `StepByStepResponse`)
-  defined in `query.py` for typed frontend consumption.
+- Both JSON and SSE done use the same QueryResponse envelope with a mode
+  discriminator. Keep answer text for existing clients. Add quiz_questions,
+  summary and key_points, or topic, prerequisites and steps for mode-aware clients.
+- Withhold quiz draft tokens. Send validated four-option questions and
+  referenced explanations in the final event. Grading is local practice.
+  The client receives the key and cannot enforce exam security.
 
 All modes use the same retrieval pipeline and grounding checks. The LLM
 (Groq Llama 3.3 70B) generates structured output per the mode's prompt.

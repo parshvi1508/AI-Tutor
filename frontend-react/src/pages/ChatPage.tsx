@@ -60,21 +60,23 @@ function Workspace({ textbook }: { textbook: Textbook }) {
   const following = useRef(true)
   const lastTop = useRef(0)
 
-  const openPage = useCallback((next: number) => {
+  const [source, setSource] = useState<import('../features/chat/conversations').Message>()
+  const openPage = useCallback((next: number, message?: import('../features/chat/conversations').Message) => {
+    setSource(message)
     setPage(next)
     setPanel('source')
   }, [])
   const closePanel = useCallback(() => setPanel(null), [])
 
   const submit = useCallback(
-    (question: string) => {
+    (question: string, mode?: import('../lib/types').TutorMode) => {
       following.current = true
-      void ask(question)
+      void ask(question, mode)
     },
     [ask],
   )
   const actions = useMemo(() => ({ onPage: openPage, onAsk: submit, onRetry: retry }), [openPage, submit, retry])
-  const citations = useMemo(() => messages.flatMap((m) => m.citations ?? []).reverse(), [messages])
+  const citations = source && messages.includes(source) ? source.citations ?? [] : []
 
   // Follow the answer as it grows, unless the student scrolled up to read.
   // Observing size, not messages, also covers Markdown that renders late.
@@ -138,7 +140,7 @@ function Workspace({ textbook }: { textbook: Textbook }) {
       </div>
 
       <SidePanel side="right" open={panel === 'source'} onClose={closePanel}>
-        <SourcePanel documentId={id} page={page} citations={citations} onClose={closePanel} />
+        <SourcePanel documentId={id} page={page} citations={citations} evidence={source && messages.includes(source) ? source.result?.evidence : undefined} onClose={closePanel} />
       </SidePanel>
     </div>
   )

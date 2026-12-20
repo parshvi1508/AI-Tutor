@@ -1,17 +1,18 @@
 # ELYRA — AI Textbook Tutor
 
-Upload a PDF textbook, ask questions by typing or speaking, and get answers grounded in the actual pages with citations.
+Upload a textbook PDF or scan, ask questions by typing or speaking, and get answers grounded in the actual pages with citations.
 
 **Live:** [elyra-frontend.vercel.app](https://elyra-frontend.vercel.app)
 
 ## What it does
 
-1. **Upload** a PDF textbook (scanned or digital, up to 100 MB / 500 pages).
+1. **Upload** PDF, JPG, JPEG, PNG, TIFF or TIF files (100 MB and 500 pages by default). A multipage TIFF becomes one navigable PDF.
 2. **OCR + structuring** extracts text, headings, tables and equations, preserving page provenance.
 3. **Chunking + embedding** indexes content for hybrid retrieval (semantic + keyword + cross-encoder reranking).
-4. **Ask anything** — type or speak. Answers cite the textbook pages they drew from, with a link to view the original PDF page.
+4. **Ask anything** — type or speak. Answers cite the textbook pages they drew from, with a link to view the corresponding PDF page.
 5. **Voice I/O** — Whisper STT via Groq API, Kokoro TTS with browser-voice fallback.
-6. **Streaming** — answers arrive token-by-token over SSE.
+6. **Study modes** — Answer, Quiz, Summary and Step-by-Step share the SSE route. Quiz choices appear after validation so the draft does not reveal the key.
+7. **Inspect Answer** shows the passages supplied to generation, ranking scores, page warnings and claim checks. The saved conversation includes this snapshot in the browser. Signing out clears local conversations.
 
 ## Stack
 
@@ -117,7 +118,7 @@ decisions-tradeoffs/  Architecture Decision Records
 |---|---|---|
 | POST | `/v1/auth/register` | Create account |
 | POST | `/v1/auth/login` | Sign in |
-| POST | `/v1/documents/upload` | Upload PDF |
+| POST | `/v1/documents/upload` | Upload a PDF or scan |
 | GET | `/v1/documents/{id}/status` | Processing status |
 | POST | `/v1/query` | Ask a question (JSON response) |
 | POST | `/v1/query/stream` | Ask a question (SSE stream) |

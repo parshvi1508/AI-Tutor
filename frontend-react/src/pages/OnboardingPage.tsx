@@ -4,15 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { Brand } from '../components/Brand'
 import { Button } from '../components/ui/Button'
 
-const ONBOARDING_KEY = 'onboarding_seen'
-
-export function hasSeenOnboarding(): boolean {
-  return localStorage.getItem(ONBOARDING_KEY) === '1'
-}
-
-function markSeen() {
-  localStorage.setItem(ONBOARDING_KEY, '1')
-}
+import { markSeen } from '../lib/onboarding'
 
 interface Slide {
   heading: string

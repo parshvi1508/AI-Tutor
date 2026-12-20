@@ -11,14 +11,14 @@ PDF input.
 
 ## Decision
 Accept `.jpg`, `.jpeg`, `.png`, `.tiff`, `.tif` uploads alongside PDF. On
-upload, convert images to single-page PDFs using PyMuPDF's
+upload, convert images to one PDF per upload using PyMuPDF's
 `fitz.open(stream=bytes, filetype=ext).convert_to_pdf()`. The resulting PDF
 bytes enter the existing OCR pipeline unchanged.
 
 Validation:
 - Magic-byte checks for JPEG (`FF D8 FF`), PNG (`89 50 4E 47`),
   TIFF (`49 49 2A 00` or `4D 4D 00 2A`), and PDF (`25 50 44 46`).
-- File size limit unchanged (50 MB).
+- Use MAX_UPLOAD_SIZE_MB (100 MB by default) and MAX_PDF_PAGES (500 by default).
 
 ## Alternatives considered
 1. **Separate image OCR path**: Duplicates extraction logic. Rejected.
@@ -30,5 +30,5 @@ Validation:
 ## Consequences
 - Zero new dependencies (PyMuPDF already in requirements).
 - One extra conversion step (~50 ms per image) before OCR.
-- Multi-page TIFF produces a single-page PDF per upload; users must upload
-  each page separately or use a multi-page PDF.
+- Preserve all TIFF frames in order. The source viewer opens the same PDF that OCR processes.
+- Deduplicate original bytes per owner before conversion. PDF serialization can change identifiers between conversions. Existing converted documents stay readable. A legacy image whose original checksum was never recorded can be uploaded once more.

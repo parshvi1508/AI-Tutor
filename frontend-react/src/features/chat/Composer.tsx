@@ -32,14 +32,17 @@ export function Composer({
 }: {
   busy: boolean
   startWithVoice: boolean
-  onAsk: (question: string) => void
+  onAsk: (question: string, mode: import('../../lib/types').TutorMode) => void
   onStop: () => void
 }) {
   const [text, setText] = useState('')
+  const [mode, setMode] = useState<import('../../lib/types').TutorMode>('answer')
+  const beforeVoice = useRef('')
   const [heard, setHeard] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
 
   const onTranscript = useCallback((transcript: string) => {
+    beforeVoice.current = input.current?.value ?? ''
     setText((current) => (current.trim() ? `${current.trim()} ${transcript}` : transcript).slice(0, MAX_CHARS))
     setHeard(true)
     requestAnimationFrame(() => input.current?.focus())
@@ -56,18 +59,31 @@ export function Composer({
 
   function submit() {
     if (!text.trim() || busy) return
-    onAsk(text)
+    if (mic.state !== 'idle') return
+    onAsk(text, mode)
     setText('')
     setHeard(false)
   }
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-2 px-4 pb-4 pt-2">
+      <label className="flex items-center gap-2 text-sm">
+        Study mode
+        <select className="rounded-lg border border-line bg-paper px-3 py-2" value={mode} disabled={busy}
+          onChange={e => setMode(e.target.value as typeof mode)}>
+          <option value="answer">Answer</option>
+          <option value="quiz">Quiz</option>
+          <option value="summary">Summary</option>
+          <option value="step_by_step">Step-by-Step</option>
+        </select>
+      </label>
+      {mic.state === 'starting' && <Button variant="ghost" onClick={mic.cancel}>Cancel microphone request</Button>}
+      {mic.state === 'transcribing' && <Button variant="ghost" onClick={mic.cancel}>Cancel transcription</Button>}
       {mic.error && <Notice>{mic.error}</Notice>}
       {startWithVoice && mic.state === 'idle' && !text && !mic.error && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-lavender/30 px-4 py-3">
           <p className="text-sm">Say your question out loud. You can fix the text before sending it.</p>
-          <Button size="sm" onClick={mic.start}>
+          <Button size="sm" onClick={mic.start} disabled={busy}>
             <Mic aria-hidden className="size-4" /> Start speaking
           </Button>
         </div>
@@ -75,6 +91,7 @@ export function Composer({
       {heard && text && (
         <p role="status" className="px-1 text-sm text-muted">
           Here is what I heard. Edit anything that is wrong, then send.
+          <button className="ml-2 underline" onClick={() => { setText(beforeVoice.current); setHeard(false) }}>Discard transcript</button>
         </p>
       )}
       <form
@@ -138,7 +155,7 @@ export function Composer({
                 type="submit"
                 aria-label="Send question"
                 title="Send question"
-                disabled={!text.trim()}
+                disabled={!text.trim() || mic.state !== 'idle'}
                 className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl bg-ink text-ivory transition duration-150 hover:bg-ink/85 disabled:opacity-35"
               >
                 <ArrowUp aria-hidden className="size-5" />

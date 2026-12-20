@@ -27,9 +27,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [signOut])
 
   useEffect(() => {
-    if (readTokens()) void loadUser()
+    const initial = readTokens() ? setTimeout(loadUser, 0) : undefined
     window.addEventListener(AUTH_EXPIRED_EVENT, signOut)
-    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, signOut)
+    return () => {
+      clearTimeout(initial)
+      window.removeEventListener(AUTH_EXPIRED_EVENT, signOut)
+    }
   }, [loadUser, signOut])
 
   const value = useMemo<AuthState>(() => {
@@ -41,7 +44,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       status,
       login: (email, password) => signIn(api.login(email, password)),
-      register: (email, password) => signIn(api.register(email, password)),
+      register: (email, password, acceptedTerms) => signIn(api.register(email, password, acceptedTerms)),
       logout: () => {
         clearConversations()
         signOut()

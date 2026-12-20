@@ -91,3 +91,37 @@ class TestBudget:
         results = [_result(tokens=100), _result(tokens=100)]
         budgeted = enforce_token_budget(results, budget=200)
         assert len(budgeted) == 2
+
+
+async def test_page_specific_heading_and_ocr(db_pool):
+    from src.retrieval.searcher import _keyword_search
+    from src.tutor.inspection import warnings_for
+
+    doc = await db_pool.fetchval(
+        "INSERT INTO documents(filename,checksum_sha256) VALUES ('scan.pdf','ocr-test') RETURNING document_id"
+    )
+    for page, confidence in [(1, None), (2, 0.4), (3, 0.96)]:
+        await db_pool.execute(
+            "INSERT INTO pages(document_id,page_number,raw_text,ocr_confidence) VALUES ($1,$2,'text',$3)",
+            doc,
+            page,
+            confidence,
+        )
+    for order, title in enumerate(["Chapter 1", "Section A", "Chapter 2"]):
+        block = await db_pool.fetchval(
+            "INSERT INTO content_blocks(document_id,block_type,content,page_number,sequence_order) VALUES ($1,'heading',$2,1,$3) RETURNING block_id",
+            doc,
+            title,
+            order,
+        )
+        if order == 1:
+            await db_pool.execute(
+                "INSERT INTO chunks(document_id,content,token_count,source_pages,source_block_ids,parent_heading,chunk_index) VALUES ($1,'sunlight',1,ARRAY[1,2,3],$2,'Section A',0)",
+                doc,
+                [block],
+            )
+    results = await _keyword_search("sunlight", doc, db_pool)
+    assert results[0].chapter == "Chapter 1"
+    assert results[0].parent_heading == "Section A"
+    assert results[0].low_ocr_pages == (2,)
+    assert warnings_for(results) == ["Page 2: low OCR confidence. Check the original scan."]

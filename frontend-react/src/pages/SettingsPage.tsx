@@ -1,5 +1,8 @@
 import { LogOut } from 'lucide-react'
-import { useId, type ReactNode } from 'react'
+import { Legal } from '../components/Legal'
+import { ConfirmDialog } from '../components/ui/Dialog'
+import { api } from '../lib/api'
+import { useState, useId, type ReactNode } from 'react'
 import { Button } from '../components/ui/Button'
 import { RadioCards, Switch, type Option } from '../components/ui/Choice'
 import { VideoBackdrop } from '../components/ui/VideoBackdrop'
@@ -23,6 +26,20 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 export function SettingsPage() {
   const { user, logout } = useAuth()
+  const [confirm, setConfirm] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const [health, setHealth] = useState('')
+  async function checkServices() {
+    setChecking(true)
+    try {
+      const { stt, tts, llm } = await api.diagnostics()
+      setHealth(['Transcription ' + stt, 'Speech ' + tts, 'Tutor ' + llm].join(' · '))
+    } catch {
+      setHealth('Service check unavailable. Please retry.')
+    } finally {
+      setChecking(false)
+    }
+  }
   const { level, voice, speed, motion } = usePreferences()
   const speedId = useId()
   const joined = user && new Date(user.created_at).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
@@ -79,6 +96,10 @@ export function SettingsPage() {
           />
         </Section>
 
+        <Section title="Service availability">
+          <Button variant="secondary" loading={checking} onClick={checkServices}>Check tutor and voice services</Button>
+          <p role="status" className="text-sm">{checking ? 'Checking services. Models may take a minute to load.' : health}</p>
+        </Section>
         <Section title="Account">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="min-w-0">
@@ -90,6 +111,12 @@ export function SettingsPage() {
             </Button>
           </div>
           <p className="text-sm text-muted">Signing out also clears your conversations from this device.</p>
+          <Legal />
+          <Button variant="secondary" onClick={() => setConfirm(true)}>Delete account</Button>
+          {confirm && <ConfirmDialog title="Delete your account?" confirmLabel="Delete permanently"
+            onClose={() => setConfirm(false)} onConfirm={async () => { await api.deleteAccount(); logout() }}>
+            This permanently deletes your account and textbooks and clears conversations on this device.
+          </ConfirmDialog>}
         </Section>
       </div>
     </div>

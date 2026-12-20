@@ -4,6 +4,7 @@ import { Button } from '../../components/ui/Button'
 import { Notice } from '../../components/ui/Feedback'
 import { usePreferences } from '../../lib/preferences'
 import { SpeechControls } from '../voice/SpeechControls'
+import { AnswerDetails } from './AnswerDetails'
 import { toSpeech } from './answer'
 import { isPending, type Message } from './conversations'
 
@@ -12,7 +13,7 @@ import { isPending, type Message } from './conversations'
 const Markdown = lazy(() => import('./Markdown'))
 
 export interface AnswerActions {
-  onPage: (page: number) => void
+  onPage: (page: number, message?: Message) => void
   onAsk: (question: string) => void
   onRetry: () => void
 }
@@ -49,7 +50,8 @@ function Sources({ message, onPage }: { message: Message; onPage: (page: number)
 
 function Answer({ message, isLast, actions }: { message: Message; isLast: boolean; actions: AnswerActions }) {
   const { voice } = usePreferences()
-  const { onPage, onAsk, onRetry } = actions
+  const { onAsk, onRetry } = actions
+  const onPage = (page: number) => actions.onPage(page, message)
 
   if (message.state === 'failed') return <Notice onRetry={isLast ? onRetry : undefined}>{message.text}</Notice>
   if (isPending(message) && !message.text) {
@@ -90,7 +92,7 @@ function Answer({ message, isLast, actions }: { message: Message; isLast: boolea
       )}
       {message.grounding === 'partial' && (
         <p className="rounded-xl bg-peach/25 px-4 py-3 text-sm">
-          Parts of this answer could not be matched to a page. Check it against your textbook.
+          Some claims lack verified support. Check it against your textbook.
         </p>
       )}
 
@@ -100,17 +102,18 @@ function Answer({ message, isLast, actions }: { message: Message; isLast: boolea
           {voice && message.text && <SpeechControls text={toSpeech(message)} />}
         </div>
       )}
-      {!isPending(message) && message.followUp && message.grounding !== 'insufficient' && (
+      {!message.state && <AnswerDetails result={message.result} onPage={onPage} />}
+      {!isPending(message) && message.followUp && (
         <div className="rounded-xl bg-lavender/25 p-4">
           <p className="flex items-center gap-2 text-sm font-bold">
-            <Lightbulb aria-hidden className="size-4" /> Check your understanding
+            <Lightbulb aria-hidden className="size-4" /> {message.grounding === 'insufficient' ? 'Clarify your question' : 'Check your understanding'}
           </p>
           <div className="mt-1">
             <Suspense fallback={<p>{message.followUp}</p>}>
               <Markdown text={message.followUp} onPage={onPage} />
             </Suspense>
           </div>
-          {isLast && (
+          {isLast && message.grounding !== 'insufficient' && (
             <Button variant="secondary" size="sm" className="mt-3" onClick={() => onAsk(message.followUp!)}>
               Show me the answer
             </Button>

@@ -16,35 +16,27 @@ of supported/contradictory/insufficient.
 Extend `check_grounding()` to produce `ClaimVerification` objects, one per
 citation in the LLM response. Each verification contains:
 - `claim`: the text of the cited claim.
-- `status`: `"supported"`, `"contradictory"`, or `"insufficient"`.
+- `status`: `"supported"`, `"contradictory"`, `"insufficient"` or `"unverified"`.
 - `evidence_text`: the matched passage text.
 - `page_numbers`: source pages for the evidence.
-- `confidence`: float score from the grounding check.
+- `confidence`: legacy heuristic field. Do not interpret it as a probability.
 
 These are returned in `QueryResponse.claim_verifications`.
 
-### XAI inspection endpoint
-Add `POST /v1/query/inspect` that returns:
-- Retrieval scores (semantic, keyword, RRF-combined) per chunk.
-- OCR confidence warnings for low-quality source pages.
-- Claim verifications with evidence attribution.
-- Source evidence passages with page references.
+### Inspection of a completed answer
 
-This endpoint reuses the same retrieval and grounding pipeline but formats
-results for developer/advanced-user inspection rather than student-facing
-display.
+Freeze the ordered, budgeted passages when constructing the prompt. Use
+those same passages for grounding and serialize them in QueryResponse and
+the SSE done event. Each claim includes a method identifying a semantic
+verdict, heuristic check, unavailable verifier or missing page. Remove only
+references to absent pages. A page that exists can still contradict a claim.
 
-## Alternatives considered
-1. **Separate XAI microservice**: Adds deployment complexity. The inspection
-   endpoint is lightweight (same pipeline, different output format). Rejected
-   per constraint: no additional XAI microservice.
-2. **LLM-based claim extraction**: Expensive additional LLM call per query.
-   Citation-based extraction is deterministic and free. Rejected.
-3. **Return XAI data in every response**: Bloats normal responses. Separate
-   endpoint lets clients opt in. Accepted as compromise.
+Keep POST /v1/query/inspect as a separate retrieval diagnostic for older
+clients. A fresh search may differ from the original prompt. The answer
+panel reads only its saved snapshot and never calls this endpoint.
 
 ## Consequences
-- Grounding module does slightly more work (per-citation instead of
-  per-response), but citation count is typically 3-8.
-- Frontend can build an evidence-inspection panel using the XAI endpoint.
-- No additional infrastructure required.
+
+The response and browser history grow by up to one prompt context per
+answer. The existing conversation cap still applies. Older answers without
+snapshots display an unavailable state. No new server storage is required.

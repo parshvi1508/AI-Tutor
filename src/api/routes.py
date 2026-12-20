@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import hashlib
 import logging
 import os
 import shutil
@@ -17,7 +18,6 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from src.api.deps import (
-    compute_sha256,
     get_cross_encoder,
     get_embedder,
     get_llm_client,
@@ -45,7 +45,7 @@ from src.db import (
     heartbeat_document,
     run_migrations,
 )
-from src.models.query import QueryRequest
+from src.models.query import QueryRequest, QueryResponse
 from src.models.voice import TTSRequest
 from src.voice.fallback import voice_response
 
@@ -53,22 +53,13 @@ logger = logging.getLogger(__name__)
 
 
 def _image_to_pdf(image_bytes: bytes, ext: str) -> bytes:
-    """Wraps a single image (JPG/PNG/TIFF) into a one-page PDF so the
-    existing OCR pipeline (which expects a PDF) handles it unchanged."""
+    """Convert all frames in order, keeping one PDF page per frame."""
     import fitz
 
-    doc = fitz.open()
-    try:
-        img_doc = fitz.open(stream=image_bytes, filetype=ext.lstrip("."))
-        for _i in range(len(img_doc)):
-            pdfbytes = img_doc.convert_to_pdf()
-            img_pdf = fitz.open("pdf", pdfbytes)
-            doc.insert_pdf(img_pdf)
-            img_pdf.close()
-            break
-        return bytes(doc.tobytes())
-    finally:
-        doc.close()
+    with fitz.open(stream=image_bytes, filetype=ext.lstrip(".")) as image:
+        if not 1 <= len(image) <= settings.MAX_PDF_PAGES:
+            raise ValueError("Invalid image page count")
+        return bytes(image.convert_to_pdf())
 
 
 app = FastAPI(title="AI Tutor", version="1.0.0")
@@ -309,17 +300,17 @@ async def privacy_policy():
         "content": (
             "We collect your email address and uploaded documents. "
             "Documents are processed for text extraction, chunking, and embedding. "
-            "Your data is stored in encrypted databases and not shared with third parties. "
+            "Configured inference services may process questions, textbook excerpts and voice requests. "
             "Conversation history is stored temporarily (2 hours) for session continuity. "
             "Query cache entries expire after 1 hour. "
-            "You may request account deletion by contacting support. "
-            "Voice data (audio uploads) is processed in memory and not stored permanently."
+            "This browser also saves conversations and evidence until cleared or signed out. You can delete your account in Settings. "
+            "Voice data (audio uploads) is processed temporarily and not stored permanently."
         ),
         "data_collected": [
             "Email address (for authentication)",
-            "Uploaded PDF documents (for text extraction and tutoring)",
+            "Uploaded documents and images (for text extraction and tutoring)",
             "Query history (cached for 1 hour, session history for 2 hours)",
-            "Voice recordings (processed in memory, not stored)",
+            "Voice recordings (temporary processing)",
         ],
         "retention": {
             "documents": "Until you delete them",
@@ -532,7 +523,7 @@ async def upload_document(
             status_code=400,
         )
 
-    content = await file.read()
+    content = await file.read(settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024 + 1)
     if len(content) > settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024:
         return JSONResponse(
             {"error": "invalid_file", "message": f"File must be under {settings.MAX_UPLOAD_SIZE_MB}MB"},
@@ -557,15 +548,7 @@ async def upload_document(
 
     is_image = detected_type in {".jpg", ".png", ".tiff"}
 
-    if is_image:
-        content = _image_to_pdf(content, detected_type)
-
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
-    tmp.write(content)
-    tmp.close()
-    tmp_path = Path(tmp.name)
-
-    checksum = compute_sha256(tmp_path)
+    checksum = hashlib.sha256(content).hexdigest()
 
     # Dedup is scoped per-owner, not global: a global UNIQUE on checksum would
     # let one user's upload collide with (and leak the document_id/status of)
@@ -576,7 +559,6 @@ async def upload_document(
         checksum,
     )
     if existing and existing["processing_status"] != "failed":
-        tmp_path.unlink(missing_ok=True)
         return JSONResponse(
             {
                 "document_id": str(existing["document_id"]),
@@ -585,6 +567,17 @@ async def upload_document(
             },
             status_code=409,
         )
+
+    if is_image:
+        try:
+            content = await asyncio.to_thread(_image_to_pdf, content, detected_type)
+        except (ValueError, RuntimeError):
+            return JSONResponse({"error": "invalid_file", "message": "Cannot decode image"}, status_code=400)
+
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
+    tmp.write(content)
+    tmp.close()
+    tmp_path = Path(tmp.name)
 
     if existing:
         # A prior attempt at this same file failed: retry it under the same
@@ -604,6 +597,7 @@ async def upload_document(
             """
             INSERT INTO documents (filename, checksum_sha256, schema_version, owner_id)
             VALUES ($1, $2, $3, $4)
+            ON CONFLICT (owner_id, checksum_sha256) DO NOTHING
             RETURNING document_id
             """,
             file.filename,
@@ -611,6 +605,20 @@ async def upload_document(
             settings.SCHEMA_VERSION,
             owner_id,
         )
+
+        if document_id is None:
+            tmp_path.unlink(missing_ok=True)
+            duplicate = await pool.fetchrow(
+                "SELECT document_id, processing_status FROM documents WHERE owner_id=$1 AND checksum_sha256=$2",
+                owner_id,
+                checksum,
+            )
+            if duplicate:
+                return JSONResponse(
+                    {"document_id": str(duplicate["document_id"]), "status": duplicate["processing_status"]},
+                    status_code=409,
+                )
+            return JSONResponse({"message": "Upload changed. Please retry."}, status_code=409)
 
     # Persist to durable storage *before* scheduling processing, not only on
     # success/failure cleanup: a background task killed mid-run (OOM, deploy
@@ -849,7 +857,11 @@ async def query_textbook(request: Request, body: QueryRequest):
     doc_id_str = str(body.document_id)
     if not body.session_id:
         cached = await get_cached_response(
-            redis_client, doc_id_str, body.query, body.learning_level or "default", body.mode or "default"
+            redis_client,
+            doc_id_str,
+            body.query,
+            body.learning_level or "default",
+            f"v2-{body.mode or 'answer'}-{body.top_k}",
         )
         if cached:
             return cached
@@ -884,17 +896,7 @@ async def query_textbook(request: Request, body: QueryRequest):
     )
 
     if not chunks:
-        return {
-            "answer": "No relevant content found in this textbook for your question.",
-            "explanation": [],
-            "example": None,
-            "citations": [],
-            "grounding_status": "insufficient",
-            "follow_up_question": None,
-            "insufficient_evidence": True,
-            "tokens_used": {"prompt": 0, "completion": 0},
-            "retrieval_scores": [],
-        }
+        return QueryResponse.no_evidence(body.mode).model_dump()
 
     try:
         llm_client = get_llm_client()
@@ -920,7 +922,7 @@ async def query_textbook(request: Request, body: QueryRequest):
                 body.query,
                 resp_dict,
                 body.learning_level or "default",
-                body.mode or "default",
+                f"v2-{body.mode or 'answer'}-{body.top_k}",
             )
 
         return resp_dict
@@ -974,15 +976,10 @@ async def query_inspect(request: Request, body: QueryRequest):
         body.query, body.document_id, pool, embedder, llm_client, body.top_k, cross_encoder=cross_encoder
     )
 
-    from src.models.query import RetrievalScore
+    from src.tutor.inspection import scores_for, warnings_for
 
-    scores = [RetrievalScore(chunk_id=c.chunk_id, rrf_score=c.rrf_score) for c in chunks]
-    ocr_warnings: list[str] = []
-    for c in chunks:
-        if c.ocr_confidence is not None and c.ocr_confidence < 0.6:
-            pages_str = ", ".join(str(p) for p in c.source_pages)
-            ocr_warnings.append(f"Pages {pages_str}: OCR confidence {c.ocr_confidence:.0%}")
-
+    scores = scores_for(chunks)
+    ocr_warnings = warnings_for(chunks)
     strategy = chunks[0].retrieval_strategy if chunks else "hybrid"
 
     return {
@@ -1092,6 +1089,7 @@ async def query_stream(request: Request, body: QueryRequest):
             document_id=body.document_id,
             session_id=body.session_id,
             learning_level=body.learning_level,
+            mode=body.mode,
         ):
             yield event
 
