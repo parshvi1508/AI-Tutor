@@ -1,75 +1,11 @@
-services:
-  - type: web
-    name: AI-Tutor
-    runtime: docker
-    dockerfilePath: ./Dockerfile
-    healthCheckPath: /v1/health
-    # Persistent disk: uploaded PDFs must survive a process restart/OOM for
-    # the job queue's poller (src/api/routes.py: _job_poller, src/db.py:
-    # claim_next_document) to find and reschedule them. Without this disk,
-    # PDF_STORAGE_DIR lives on the container's ephemeral filesystem and is
-    # wiped on every redeploy/restart, same as before. Disks require a paid
-    # Render instance type (not the Free plan).
-    disk:
-      name: aitutor-uploads
-      mountPath: /var/data
-      sizeGB: 1
-    envVars:
-      - key: PDF_STORAGE_DIR
-        value: /var/data/pdfs
-      - key: DATABASE_URL
-        sync: false
-      - key: REDIS_URL
-        sync: false
-      - key: LLM_API_KEY
-        sync: false
-      - key: LLM_BASE_URL
-        value: https://api.groq.com/openai/v1
-      - key: LLM_MODEL
-        value: openai/gpt-oss-120b
-      - key: EMBEDDING_MODEL
-        value: intfloat/e5-base-v2
-      - key: EMBEDDING_DIM
-        value: "768"
-      # "base" peaks near 400MB on a 30s recording, too much beside the API on
-      # a 512MB instance; "tiny" peaks near 260MB. Raise it on a larger plan.
-      - key: WHISPER_MODEL
-        value: tiny
-      - key: PROCESS_DOCUMENT_INLINE
-        value: "false"
-      - key: JWT_SECRET
-        sync: false
-      - key: CORS_ORIGINS
-        value: https://elyra.parshvi.tech
-      # Delegates OCR/structuring/table+equation extraction to the separate
-      # ocr-service below, so Surya/camelot/pix2tex's memory footprint isn't
-      # loaded into this instance. Leave both unset to run OCR in this
-      # process instead (src/api/deps.py: process_document falls back to the
-      # local path whenever OCR_SERVICE_URL is empty).
-      #
-      # Render doesn't let one service's env var reference another's internal
-      # URL by name in this file, so set this manually once aitutor-ocr-service
-      # exists: its onrender.com internal address, e.g.
-      # http://aitutor-ocr-service:10000 (see Render's dashboard -> that
-      # service -> internal address; internal traffic between services in
-      # the same region is plain HTTP, not HTTPS).
-      - key: OCR_SERVICE_URL
-        sync: false
-      - key: OCR_SERVICE_API_KEY
-        sync: false
-      # Delegates embedding and reranking to the separate embedding-service
-      # below. Leave both unset to run the same ONNX models in this process.
-      # Set it manually to that service's internal address, as for
-      # OCR_SERVICE_URL above, e.g. http://aitutor-embedding-service:10000
-      # (the containers bind to the PORT that Render injects, 10000).
-      - key: EMBEDDING_SERVICE_URL
-        sync: false
-      - key: EMBEDDING_SERVICE_API_KEY
-        sync: false
 
+services:
+  # Separate OCR service
   - type: web
     name: aitutor-ocr-service
     runtime: docker
+    plan: free
+    region: oregon
     dockerfilePath: ./ocr_service/Dockerfile
     healthCheckPath: /health
     envVars:
@@ -84,9 +20,12 @@ services:
       - key: DOCUMENT_PROCESSING_TIMEOUT_SECONDS
         value: "3600"
 
+  # Separate embedding and reranking service
   - type: web
     name: aitutor-embedding-service
     runtime: docker
+    plan: free
+    region: oregon
     dockerfilePath: ./embedding_service/Dockerfile
     healthCheckPath: /health
     envVars:
