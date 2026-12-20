@@ -46,8 +46,8 @@ export function SettingsPage() {
 
   return (
     <div className="grid min-h-full lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)]">
-      <div className="relative min-h-40 overflow-hidden bg-lavender lg:min-h-0">
-        <VideoBackdrop scene="settings" />
+      <div className="relative min-h-56 overflow-hidden bg-lavender sm:min-h-72 lg:sticky lg:top-0 lg:h-dvh lg:min-h-0 lg:self-start">
+        <VideoBackdrop scene="settings" className="object-[50%_30%]" />
       </div>
       <div className="mx-auto w-full max-w-2xl animate-enter space-y-5 px-4 py-8 sm:px-8 lg:py-12">
         <div className="pb-2">
