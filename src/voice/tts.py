@@ -51,6 +51,11 @@ def split_for_speech(text: str, pauses: tuple[re.Pattern[str], ...] = _PAUSES) -
 
 _kokoro: Any = None
 
+# Kokoro's own process serializes inference regardless of caller; a
+# concurrent batch of remote calls just queues up as memory spikes on its
+# side instead. Mirror the local worker's one-at-a-time behavior here too.
+_remote_tts_lock = asyncio.Lock()
+
 
 def _load_kokoro(model_path: str | None, voices_path: str | None) -> None:
     """Runs in the voice worker process, as does _synthesize_in_worker."""
@@ -130,7 +135,7 @@ class TextToSpeech:
             headers["Authorization"] = f"Bearer {settings.TTS_SERVICE_API_KEY}"
 
         try:
-            async with httpx.AsyncClient(timeout=SEGMENT_TIMEOUT * 2) as client:
+            async with _remote_tts_lock, httpx.AsyncClient(timeout=SEGMENT_TIMEOUT * 2) as client:
                 response = await client.post(
                     f"{settings.TTS_SERVICE_URL.rstrip('/')}/v1/synthesize",
                     json={"text": text, "voice": self._voice, "speed": 1.0},

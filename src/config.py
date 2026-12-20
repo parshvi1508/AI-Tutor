@@ -91,5 +91,15 @@ class Settings(BaseSettings):
     TTS_SERVICE_URL: str = ""
     TTS_SERVICE_API_KEY: str = ""
 
+    # Grounding: word-overlap/negation/numeric checks resolve most citations
+    # deterministically; only the ambiguous remainder (valid citation, no
+    # detected contradiction, overlap too uncertain to call) goes to the LLM,
+    # batched into one call per response and capped so one answer with many
+    # citations can't balloon into many provider calls.
+    GROUNDING_LLM_VERIFY_ENABLED: bool = True
+    GROUNDING_LLM_VERIFY_MAX_CLAIMS: int = 8
+    GROUNDING_LLM_VERIFY_TIMEOUT_SECONDS: float = 10.0
+    GROUNDING_LLM_VERIFY_CACHE_TTL: int = 86400
+
 
 settings = Settings()  # type: ignore[call-arg]

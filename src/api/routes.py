@@ -66,7 +66,7 @@ def _image_to_pdf(image_bytes: bytes, ext: str) -> bytes:
             doc.insert_pdf(img_pdf)
             img_pdf.close()
             break
-        return doc.tobytes()
+        return bytes(doc.tobytes())
     finally:
         doc.close()
 
@@ -549,10 +549,16 @@ async def upload_document(
             {"error": "invalid_file", "message": "File content does not match a supported format"}, status_code=400
         )
 
-    is_image = ext in {".jpg", ".jpeg", ".png", ".tiff", ".tif"}
+    EXT_FAMILY = {".pdf": ".pdf", ".jpg": ".jpg", ".jpeg": ".jpg", ".png": ".png", ".tiff": ".tiff", ".tif": ".tiff"}
+    if EXT_FAMILY[ext] != detected_type:
+        return JSONResponse(
+            {"error": "invalid_file", "message": "File extension does not match file content"}, status_code=400
+        )
+
+    is_image = detected_type in {".jpg", ".png", ".tiff"}
 
     if is_image:
-        content = _image_to_pdf(content, ext)
+        content = _image_to_pdf(content, detected_type)
 
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
     tmp.write(content)
@@ -842,7 +848,9 @@ async def query_textbook(request: Request, body: QueryRequest):
 
     doc_id_str = str(body.document_id)
     if not body.session_id:
-        cached = await get_cached_response(redis_client, doc_id_str, body.query, body.learning_level or "default")
+        cached = await get_cached_response(
+            redis_client, doc_id_str, body.query, body.learning_level or "default", body.mode or "default"
+        )
         if cached:
             return cached
 
@@ -891,7 +899,13 @@ async def query_textbook(request: Request, body: QueryRequest):
     try:
         llm_client = get_llm_client()
         response = await generate_response(
-            body.query, chunks, llm_client, history, learning_level=body.learning_level, mode=body.mode
+            body.query,
+            chunks,
+            llm_client,
+            history,
+            learning_level=body.learning_level,
+            mode=body.mode,
+            redis_client=redis_client,
         )
         resp_dict = response.model_dump()
 
@@ -900,7 +914,9 @@ async def query_textbook(request: Request, body: QueryRequest):
                 redis_client, user.user_id, body.document_id, body.session_id, body.query, response.answer
             )
         else:
-            await set_cached_response(redis_client, doc_id_str, body.query, resp_dict, body.learning_level or "default")
+            await set_cached_response(
+                redis_client, doc_id_str, body.query, resp_dict, body.learning_level or "default", body.mode or "default"
+            )
 
         return resp_dict
     except Exception:
@@ -918,10 +934,20 @@ async def query_inspect(request: Request, body: QueryRequest):
     """Returns retrieval scores, OCR confidence warnings, claim verifications,
     and strategy selection rationale for a query -- the XAI inspection panel."""
     pool = await get_read_pool()
+    redis_client = await _get_redis_or_503()
 
     user = require_auth(request)
     if isinstance(user, JSONResponse):
         return user
+
+    allowed, retry_after = await check_rate_limit(
+        redis_client, rate_limit_key(request, "query_inspect"), settings.RATE_LIMIT_QUERIES
+    )
+    if not allowed:
+        return JSONResponse(
+            {"error": "rate_limited", "message": "Too many requests", "retry_after": retry_after},
+            status_code=429,
+        )
 
     doc = await pool.fetchrow(
         "SELECT processing_status, owner_id FROM documents WHERE document_id = $1",

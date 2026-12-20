@@ -115,7 +115,7 @@ async def stream_response(
         yield _sse("llm_chunk", {"text": full_text})
 
     tokens_used = TokenUsage(prompt=prompt_tokens, completion=completion_tokens)
-    final = finalize_response(full_text, chunks, tokens_used)
+    final = await finalize_response(full_text, chunks, tokens_used, llm_client, redis_client)
 
     for c in final.citations:
         yield _sse("citation", c.model_dump())

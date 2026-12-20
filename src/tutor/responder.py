@@ -19,6 +19,8 @@ from src.tutor.grounding import (
 from src.tutor.prompt import RESPONSE_RESERVE, build_prompt
 
 if TYPE_CHECKING:
+    import redis.asyncio as aioredis
+
     from src.retrieval.searcher import RetrievalResult
 
 logger = logging.getLogger(__name__)
@@ -35,6 +37,7 @@ async def generate_response(
     history: list[dict[str, str]] | None = None,
     learning_level: str | None = None,
     mode: str | None = None,
+    redis_client: aioredis.Redis | None = None,
 ) -> QueryResponse:
     messages, prompt_tokens = build_prompt(query, chunks, history=history, learning_level=learning_level, mode=mode)
 
@@ -79,19 +82,27 @@ async def generate_response(
         completion=usage.completion_tokens if usage else 0,
     )
 
-    return finalize_response(response_text, chunks, tokens_used)
+    return await finalize_response(response_text, chunks, tokens_used, llm_client, redis_client)
 
 
-def finalize_response(response_text: str, chunks: list[RetrievalResult], tokens_used: TokenUsage) -> QueryResponse:
+async def finalize_response(
+    response_text: str,
+    chunks: list[RetrievalResult],
+    tokens_used: TokenUsage,
+    llm_client: AsyncOpenAI | None = None,
+    redis_client: aioredis.Redis | None = None,
+) -> QueryResponse:
     """Grounding/citation validation and structured-section parsing shared by
     the streaming and non-streaming response paths, so a streamed answer gets
     the same hallucinated-citation stripping and grounding_status computation
-    as a non-streamed one instead of raw, unvalidated text."""
+    as a non-streamed one instead of raw, unvalidated text. `llm_client` (when
+    given) lets check_grounding semantically verify the ambiguous citations
+    instead of falling back to word-overlap alone."""
     if check_prompt_injection(response_text):
         response_text = GENERIC_REJECTION
 
     response_text = normalize_page_references(response_text)
-    grounding = check_grounding(response_text, chunks)
+    grounding = await check_grounding(response_text, chunks, llm_client, redis_client)
 
     if grounding.has_ungrounded_citations:
         invalid_pages = {p for c in grounding.invalid_citations for p in c.page_numbers}

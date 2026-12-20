@@ -79,7 +79,7 @@ class StepByStepResponse(BaseModel):
 
 class ClaimVerification(BaseModel):
     claim: str
-    status: str  # "supported" | "contradictory" | "insufficient"
+    status: str  # "supported" | "contradictory" | "insufficient" | "unverified"
     evidence_text: str = ""
     page_numbers: list[int] = Field(default_factory=list)
     confidence: float = 0.0

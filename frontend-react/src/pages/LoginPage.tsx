@@ -172,7 +172,7 @@ function ScrollDrivenOnboarding() {
   const containerRef = useRef<HTMLDivElement>(null)
   const videoRefs = useRef<(HTMLVideoElement | null)[]>([])
   const [activeIndex, setActiveIndex] = useState(0)
-  const [progress, setProgress] = useState(0)
+  const [, setProgress] = useState(0)
 
   useEffect(() => {
     const container = containerRef.current
