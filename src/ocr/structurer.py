@@ -114,7 +114,7 @@ def _block_id(document_id: UUID, page_number: int, sequence: int, text: str) -> 
     return uuid5(document_id, f"block:{page_number}:{sequence}:{text}")
 
 
-async def structure_pages(raw_pages: list[RawPage], document_id: UUID) -> list[Page]:
+def structure_pages(raw_pages: list[RawPage], document_id: UUID) -> list[Page]:
     # Measured per engine: text layers are in points, OCR boxes in pixels.
     body: dict[OcrEngine, float] = {}
     running: dict[OcrEngine, set[tuple[str, int]]] = {}

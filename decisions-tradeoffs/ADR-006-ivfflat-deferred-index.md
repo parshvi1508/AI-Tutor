@@ -1,7 +1,7 @@
 # ADR-006: Deferred ivfflat Index Creation
 
 ## Status
-Accepted
+Superseded by ADR-007 (HNSW replaces IVFFlat)
 
 ## Context
 Spec 01 defines `CREATE INDEX idx_chunks_embedding ON chunks USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100)`. ivfflat requires training data (existing rows) to build the index. Running this in the initial migration on an empty table fails or produces a useless index.

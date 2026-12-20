@@ -1,6 +1,6 @@
-# ADR-017: MiniLM-L6-v2 Embedding Model — Latency Over Quality Tradeoff
+# ADR-017: MiniLM-L6-v2 Embedding Model -- Latency Over Quality Tradeoff
 
-**Status:** Accepted (with upgrade path)  
+**Status:** Superseded by ADR-020 (upgraded to e5-base-v2 768d)  
 **Date:** 2026-12-18
 
 ## Context
@@ -25,7 +25,7 @@ Use `sentence-transformers/all-MiniLM-L6-v2` (384 dimensions, 22M parameters).
 - Upgrade path: change `EMBEDDING_MODEL` env var, re-embed existing chunks
 
 ## Consequences
-- `src/indexing/embedder.py` — hardcoded model name (should be configurable)
+- `src/indexing/embedder.py` -- hardcoded model name (should be configurable)
 - pgvector column: `embedding vector(384)` in migration
 - Upgrade requires: alter vector column dimension, re-embed all chunks
 - V2 spec plans e5-base-v2 upgrade in Phase 3

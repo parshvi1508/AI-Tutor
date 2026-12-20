@@ -15,6 +15,7 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=8, max_length=128)
     role: UserRole = UserRole.STUDENT
     institution_id: UUID | None = None
+    accepted_terms: bool = False
 
 
 class LoginRequest(BaseModel):

@@ -11,7 +11,7 @@ Make `ocr_confidence` nullable (`float | None`). `None` = "confidence not measur
 
 ## Rationale
 - Honest representation: text-layer pages didn't go through OCR, so confidence is undefined
-- Pydantic validation rejects -1.0 with `ge=0.0` constraint — cleaner contract
+- Pydantic validation rejects -1.0 with `ge=0.0` constraint -- cleaner contract
 - Downstream can distinguish "high confidence OCR" (0.95) from "text layer, not measured" (None)
 
 ## Consequences

@@ -12,18 +12,18 @@ Assessment doc §7.3 requires structured response: answer, explanation, example,
 3. Fallback: if no section headers found, entire text goes to `answer` field
 
 ## Alternatives Considered
-1. **JSON output format** — LLMs unreliable at producing valid JSON, especially with citations mixed in
-2. **Function calling** — Groq's function call support varies by model, adds latency
-3. **Markdown section parsing (chosen)** — robust, natural for LLM, easy fallback
+1. **JSON output format** -- LLMs unreliable at producing valid JSON, especially with citations mixed in
+2. **Function calling** -- Groq's function call support varies by model, adds latency
+3. **Markdown section parsing (chosen)** -- robust, natural for LLM, easy fallback
 
 ## Rationale
-- LLMs naturally produce markdown headings — high compliance rate
+- LLMs naturally produce markdown headings -- high compliance rate
 - Regex parsing is fast and deterministic
 - Graceful degradation: unstructured response still works (goes to `answer`)
 - Frontend can render each section differently (bullets for explanation, highlighted box for example)
 
 ## Consequences
 - `QueryResponse` model expanded: `explanation: list[str]`, `example: str | None`, `follow_up_question: str | None`, `grounding_status: str`
-- `src/tutor/responder.py` — `_parse_structured_response()` regex parser
-- `src/tutor/prompt.py` — SYSTEM_PROMPT updated with response format instructions
+- `src/tutor/responder.py` -- `_parse_structured_response()` regex parser
+- `src/tutor/prompt.py` -- SYSTEM_PROMPT updated with response format instructions
 - Existing tests unaffected (response model has defaults for new fields)

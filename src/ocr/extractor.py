@@ -65,7 +65,7 @@ _surya_models: dict | None = None
 
 def _get_surya_models() -> dict | None:
     """Loads surya's detection + recognition predictors (the current
-    predictor-based API, surya-ocr>=0.14 — see requirements.txt). Cached as a
+    predictor-based API, surya-ocr>=0.14 -- see requirements.txt). Cached as a
     process-global since each predictor loads a model worth several hundred
     MB; see process_pool's single-worker sizing rationale above."""
     global _surya_models

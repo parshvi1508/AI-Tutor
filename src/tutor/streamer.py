@@ -12,7 +12,7 @@ from openai.types.chat import ChatCompletionMessageParam
 
 from src.config import settings
 from src.models.query import TokenUsage
-from src.tutor.prompt import RESPONSE_RESERVE, build_prompt
+from src.tutor.prompt import RESPONSE_RESERVE, _encoder, build_prompt
 from src.tutor.responder import finalize_response
 
 if TYPE_CHECKING:
@@ -97,7 +97,7 @@ async def stream_response(
             delta = chunk.choices[0].delta if chunk.choices else None
             if delta and delta.content:
                 full_text += delta.content
-                completion_tokens += 1
+                completion_tokens += len(_encoder.encode(delta.content))
                 yield _sse("llm_chunk", {"text": delta.content})
     except TimeoutError:
         logger.error("LLM stream stalled past %ss", STREAM_TIMEOUT)

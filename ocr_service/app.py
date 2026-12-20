@@ -41,7 +41,8 @@ def _check_auth(authorization: str | None) -> None:
     if not OCR_SERVICE_API_KEY:
         return
     expected = f"Bearer {OCR_SERVICE_API_KEY}"
-    if authorization != expected:
+    import secrets as _secrets
+    if not _secrets.compare_digest((authorization or "").encode(), expected.encode()):
         raise HTTPException(status_code=401, detail="Valid authentication required")
 
 
@@ -73,7 +74,7 @@ async def extract(
                 (tmp_path, doc_id),
                 timeout=DOCUMENT_PROCESSING_TIMEOUT_SECONDS,
             )
-            pages: list[Page] = await structure_pages(raw_pages, doc_id)
+            pages: list[Page] = structure_pages(raw_pages, doc_id)
 
             loop = asyncio.get_running_loop()
             pages = await loop.run_in_executor(None, enrich_tables_and_equations, pages, tmp_path)

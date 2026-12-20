@@ -13,7 +13,7 @@ PDF/Postgres/Redis stack before deploy.
 First real end-to-end upload test against the deployed instance
 (`aitutor.parshvi.tech`) surfaced the gap: the web service enqueued the task
 and returned 202 normally, but the document stayed at `processing_status =
-'pending'` indefinitely. The Upstash Redis broker held zero keys — the worker
+'pending'` indefinitely. The Upstash Redis broker held zero keys -- the worker
 service was never actually consuming jobs. Render's free tier has no
 background-worker instance type (worker services require a paid plan /
 billing on file), so `aitutor-worker` could not be deployed, and the queued
@@ -33,7 +33,7 @@ results; `false` schedules it as a background task, used in deployment).
 - **Positive**: Works on Render's free tier with zero extra services or
   billing. Removes `celery[redis]` dependency and all worker-specific
   deployment config.
-- **Negative**: Same trade-offs ADR-005 already accepted — no worker
+- **Negative**: Same trade-offs ADR-005 already accepted -- no worker
   isolation (OCR runs in the API process), no built-in retry on crash, job
   lost if the dyno restarts mid-processing. `reset_stale_processing()`
   (`src/db.py`, run at startup) already mitigates the crash case by

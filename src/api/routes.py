@@ -136,6 +136,12 @@ async def register(request: Request):
     except (ValidationError, ValueError, KeyError) as exc:
         return JSONResponse({"error": "validation_error", "message": str(exc)}, status_code=422)
 
+    if not body.accepted_terms:
+        return JSONResponse(
+            {"error": "terms_not_accepted", "message": "You must accept the Terms of Service and Privacy Policy"},
+            status_code=400,
+        )
+
     from passlib.hash import bcrypt
 
     password_hash = bcrypt.hash(body.password)
@@ -156,8 +162,8 @@ async def register(request: Request):
     try:
         user_id = await pool.fetchval(
             """
-            INSERT INTO users (email, password_hash, role, institution_id)
-            VALUES ($1, $2, $3, $4)
+            INSERT INTO users (email, password_hash, role, institution_id, accepted_terms_at)
+            VALUES ($1, $2, $3, $4, now())
             RETURNING user_id
             """,
             body.email,
@@ -256,6 +262,86 @@ async def auth_me(request: Request):
     }
 
 
+@v1.get("/legal/terms")
+async def terms_of_service():
+    return {
+        "title": "Terms of Service",
+        "version": "1.0",
+        "effective_date": "2026-12-01",
+        "content": (
+            "By using this service you agree to the following terms. "
+            "This AI tutoring system is provided for educational purposes. "
+            "You retain ownership of content you upload. "
+            "We process your data solely to deliver the tutoring service. "
+            "You must not upload content you do not have rights to. "
+            "The service is provided as-is without warranty. "
+            "We may suspend accounts that violate these terms."
+        ),
+    }
+
+
+@v1.get("/legal/privacy")
+async def privacy_policy():
+    return {
+        "title": "Privacy Policy",
+        "version": "1.0",
+        "effective_date": "2026-12-01",
+        "content": (
+            "We collect your email address and uploaded documents. "
+            "Documents are processed for text extraction, chunking, and embedding. "
+            "Your data is stored in encrypted databases and not shared with third parties. "
+            "Conversation history is stored temporarily (2 hours) for session continuity. "
+            "Query cache entries expire after 1 hour. "
+            "You may request account deletion by contacting support. "
+            "Voice data (audio uploads) is processed in memory and not stored permanently."
+        ),
+        "data_collected": [
+            "Email address (for authentication)",
+            "Uploaded PDF documents (for text extraction and tutoring)",
+            "Query history (cached for 1 hour, session history for 2 hours)",
+            "Voice recordings (processed in memory, not stored)",
+        ],
+        "retention": {
+            "documents": "Until you delete them",
+            "query_cache": "1 hour",
+            "session_history": "2 hours",
+            "account_data": "Until account deletion",
+        },
+    }
+
+
+@v1.delete("/auth/account")
+async def delete_account(request: Request):
+    user = require_auth(request)
+    if isinstance(user, JSONResponse):
+        return user
+
+    pool = await _get_pool_or_503()
+
+    doc_ids = await pool.fetch(
+        "SELECT document_id FROM documents WHERE owner_id = $1",
+        user.user_id,
+    )
+
+    for row in doc_ids:
+        pdf_path = Path(settings.PDF_STORAGE_DIR) / f"{row['document_id']}.pdf"
+        pdf_path.unlink(missing_ok=True)
+
+    await pool.execute("DELETE FROM documents WHERE owner_id = $1", user.user_id)
+    await pool.execute("DELETE FROM users WHERE user_id = $1", user.user_id)
+
+    redis_client = state.redis
+    if redis_client is not None:
+        for row in doc_ids:
+            from src.tutor.cache import invalidate_document_cache
+            from src.tutor.session import invalidate_document_sessions
+
+            await invalidate_document_cache(redis_client, str(row["document_id"]))
+            await invalidate_document_sessions(redis_client, row["document_id"])
+
+    return Response(status_code=204)
+
+
 # ── Health ───────────────────────────────────────────────
 
 
@@ -263,7 +349,7 @@ async def auth_me(request: Request):
 async def health():
     """Liveness/readiness probe for the hosting platform. Deliberately cheap:
     only checks the two dependencies needed to serve a request. Must never
-    load STT/TTS/LLM models — those are heavy, can download on first call, and
+    load STT/TTS/LLM models -- those are heavy, can download on first call, and
     a probe hit every few seconds must not be what triggers that (see
     /v1/health/deep for model diagnostics)."""
     components: dict[str, str] = {}
@@ -355,7 +441,7 @@ async def _process_with_timeout(
 async def _job_poller(pool: asyncpg.Pool) -> None:
     """Continuously claims and runs claimable document-processing jobs:
     freshly-uploaded ones, and ones whose lease lapsed because the worker
-    that held them died mid-run. This is the queue's automatic recovery —
+    that held them died mid-run. This is the queue's automatic recovery --
     it keeps running for the life of the process, not just once at startup."""
     while True:
         try:
@@ -506,7 +592,7 @@ async def upload_document(
 async def document_status(document_id: UUID, request: Request):
     # Primary, not the replica: a client typically polls this right after
     # upload, and replication lag could otherwise make a just-inserted
-    # document (and its true owner_id) briefly invisible — a false 404, or
+    # document (and its true owner_id) briefly invisible -- a false 404, or
     # worse, a stale owner_id check letting the wrong read through.
     pool = await _get_pool_or_503()
 

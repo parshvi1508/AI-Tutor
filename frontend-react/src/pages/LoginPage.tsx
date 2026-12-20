@@ -4,7 +4,6 @@ import { Navigate } from 'react-router-dom'
 import { Brand } from '../components/Brand'
 import { Button, IconButton } from '../components/ui/Button'
 import { Notice } from '../components/ui/Feedback'
-import { VideoBackdrop } from '../components/ui/VideoBackdrop'
 import { useAuth } from '../lib/auth-context'
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
@@ -133,28 +132,42 @@ export function LoginPage() {
   if (user) return <Navigate to="/" replace />
 
   return (
-    <main className="relative isolate flex min-h-dvh flex-col justify-end gap-8 overflow-hidden bg-ink p-4 sm:p-8 lg:flex-row lg:items-center lg:justify-between lg:p-16">
-      <VideoBackdrop scene="login" className="-z-20" />
-      <div
-        aria-hidden
-        className="absolute inset-0 -z-10 bg-linear-to-b from-ink/75 via-ink/35 to-ink/70 lg:bg-linear-to-r lg:from-ink/85 lg:via-ink/35 lg:to-transparent"
-      />
-
-      <div className="max-w-xl animate-enter pt-6 text-ivory lg:pt-0">
-        <h1 className="font-display text-5xl leading-[1.04] sm:text-6xl xl:text-7xl">Every page holds a new universe.</h1>
-        <p className="mt-5 max-w-md text-lg leading-relaxed text-ivory/95">
+    <main className="flex min-h-dvh flex-col bg-gradient-to-br from-[#f3eef9] via-ivory to-[#fdf0ec] lg:flex-row">
+      {/* Left: branding + video */}
+      <div className="flex flex-1 flex-col justify-center px-6 py-10 sm:px-12 lg:px-16">
+        <Brand className="mb-8" />
+        <h1 className="max-w-lg font-display text-5xl leading-[1.06] text-ink sm:text-6xl xl:text-7xl">
+          Every page holds a <em className="text-violet">new universe.</em>
+        </h1>
+        <p className="mt-5 max-w-md text-lg leading-relaxed text-muted">
           Upload a textbook, ask questions by typing or speaking, and get clear answers with the pages they came from.
         </p>
-        <p aria-hidden className="mt-8 hidden gap-6 font-mono text-sm tracking-[0.2em] text-lime lg:flex">
+        <p aria-hidden className="mt-6 flex gap-6 font-mono text-sm tracking-[0.2em] text-violet/70">
           <span>READ</span>
           <span>EXPLORE</span>
           <span>DISCOVER</span>
         </p>
+
+        {/* Video strip */}
+        <div className="mt-8 max-w-lg overflow-hidden rounded-2xl shadow-card">
+          <video
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="metadata"
+            poster="/media/login.webp"
+            src="/media/login.mp4"
+            className="aspect-video w-full object-cover"
+          />
+        </div>
       </div>
 
-      <div className="w-full animate-enter rounded-3xl bg-ivory p-6 shadow-lift sm:max-w-md sm:self-center sm:p-8 lg:shrink-0">
-        <Brand className="mb-6" />
-        <AuthForm />
+      {/* Right: auth form */}
+      <div className="flex shrink-0 items-center justify-center p-6 sm:p-10 lg:w-[min(42%,480px)]">
+        <div className="w-full max-w-sm animate-enter rounded-3xl bg-ivory p-6 shadow-lift sm:p-8">
+          <AuthForm />
+        </div>
       </div>
     </main>
   )

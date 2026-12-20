@@ -10,9 +10,9 @@ Hybrid retrieval produces two ranked lists (semantic, keyword). Need fusion stra
 Use Reciprocal Rank Fusion (RRF) with k=60 for Phase 1. Cross-encoder reranker planned for Phase 2.
 
 ## Alternatives Considered
-1. **RRF (chosen for now)** — zero model loading, deterministic, ~0ms
-2. **Cross-encoder reranker** (ms-marco-MiniLM-L-6-v2) — better precision, ~50ms, needs model download
-3. **Cohere rerank API** — best quality, adds external dependency, cost
+1. **RRF (chosen for now)** -- zero model loading, deterministic, ~0ms
+2. **Cross-encoder reranker** (ms-marco-MiniLM-L-6-v2) -- better precision, ~50ms, needs model download
+3. **Cohere rerank API** -- best quality, adds external dependency, cost
 
 ## Rationale
 - RRF is simple, well-studied, zero additional latency
@@ -26,6 +26,6 @@ Use Reciprocal Rank Fusion (RRF) with k=60 for Phase 1. Cross-encoder reranker p
 - Plan: add cross-encoder as optional reranking step after RRF (top-20 → rerank → top-K)
 
 ## Consequences
-- `src/retrieval/reranker.py` — `reciprocal_rank_fusion()` with k=60
+- `src/retrieval/reranker.py` -- `reciprocal_rank_fusion()` with k=60
 - Future ADR will cover cross-encoder addition
 - RetrievalResult carries `rrf_score` for transparency

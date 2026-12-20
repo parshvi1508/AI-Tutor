@@ -10,12 +10,12 @@ Privacy is critical: "Do not expose one student's uploaded content or history to
 - `owner_id UUID` column on `documents` table (FK → `users`)
 - `institution_id UUID` column for future institution-level sharing
 - All document queries filter by `owner_id = $current_user OR owner_id IS NULL`
-- Auth is gracefully optional — unauthenticated users see unowned documents
+- Auth is gracefully optional -- unauthenticated users see unowned documents
 
 ## Alternatives Considered
-1. **Row-Level Security (RLS)** — Postgres feature, but requires passing user context through connection, complex with connection pooling
-2. **Separate schemas per tenant** — overkill, expensive migrations
-3. **Application-level filtering (chosen)** — simple, explicit, easy to audit
+1. **Row-Level Security (RLS)** -- Postgres feature, but requires passing user context through connection, complex with connection pooling
+2. **Separate schemas per tenant** -- overkill, expensive migrations
+3. **Application-level filtering (chosen)** -- simple, explicit, easy to audit
 
 ## Rationale
 - Simple WHERE clause filtering is sufficient at our scale

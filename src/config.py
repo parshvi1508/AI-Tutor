@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     LLM_MODEL: str = "openai/gpt-oss-120b"
 
     WHISPER_MODEL: str = "base"
+
+    GROQ_WHISPER_API_KEY: str = ""
+    GROQ_WHISPER_MODEL: str = "whisper-large-v3"
+    GROQ_WHISPER_URL: str = "https://api.groq.com/openai/v1/audio/transcriptions"
     LOG_LEVEL: str = "INFO"
     RATE_LIMIT_QUERIES: int = 30
     RATE_LIMIT_VOICE: int = 10

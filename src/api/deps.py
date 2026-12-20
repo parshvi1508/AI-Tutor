@@ -29,7 +29,7 @@ class _TerminableProcessPool:
     killed from, unlike concurrent.futures.ProcessPoolExecutor.
 
     ProcessPoolExecutor has no public way to stop a work item once its
-    worker process has started it — cancelling the asyncio-side future (or
+    worker process has started it -- cancelling the asyncio-side future (or
     even calling executor.shutdown()) just abandons waiting for it while the
     worker keeps running the stuck call in the background, leaking a process
     (and, for Surya, its loaded model) every time OCR wedges. This wraps
@@ -241,7 +241,7 @@ async def process_document(document_id: UUID, file_path: Path, pool: asyncpg.Poo
             from src.ocr.structurer import structure_pages
 
             raw_pages = await extract_pdf(file_path, document_id)
-            pages = await structure_pages(raw_pages, document_id)
+            pages = structure_pages(raw_pages, document_id)
 
             # In a subprocess like extraction: camelot and OpenCV would
             # otherwise stay resident in the API for the life of the process.
@@ -282,7 +282,7 @@ async def process_document(document_id: UUID, file_path: Path, pool: asyncpg.Poo
             # OCR (Surya unavailable, per-page timeout, or a genuinely blank/
             # 0-page PDF) can leave every page textless. Finishing as
             # 'completed' here would hand the student a textbook with
-            # nothing retrievable and no sign anything went wrong — fail loud
+            # nothing retrievable and no sign anything went wrong -- fail loud
             # instead (spec AI_TUTOR_CONSTRAINTS #10: disclose insufficient
             # evidence rather than fabricate).
             raise ValueError("No extractable text found in document (OCR produced no usable content)")
@@ -295,7 +295,7 @@ async def process_document(document_id: UUID, file_path: Path, pool: asyncpg.Poo
         chunks = await chunk_document(document_id, all_blocks)
         if not chunks:
             # Content blocks existed but none survived chunking (e.g. every
-            # block was whitespace/noise) — same "nothing retrievable" failure
+            # block was whitespace/noise) -- same "nothing retrievable" failure
             # as the all_blocks check above, just caught one stage later.
             raise ValueError("Document produced zero searchable chunks after chunking")
 

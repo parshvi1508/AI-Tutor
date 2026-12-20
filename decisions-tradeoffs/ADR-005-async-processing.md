@@ -1,7 +1,7 @@
 # ADR-005: Async PDF Processing
 
 ## Status
-Accepted
+Superseded by ADR-020, then ADR-021 (reverted to this approach)
 
 ## Context
 PDF processing (OCR, structuring, chunking, embedding) takes minutes for large textbooks. Cannot block the HTTP request thread.

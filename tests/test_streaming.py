@@ -137,7 +137,7 @@ class TestStreamResponse:
         assert citation["page_numbers"] == [42]
 
         done = next(data for name, data in parsed if name == "done")
-        assert done["tokens_used"]["completion"] == 2
+        assert done["tokens_used"]["completion"] > 0
 
     @pytest.mark.asyncio
     async def test_llm_failure_yields_error_event(self):

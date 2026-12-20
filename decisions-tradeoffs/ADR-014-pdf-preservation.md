@@ -16,7 +16,7 @@ Move processed PDFs to `data/pdfs/{document_id}.pdf` instead of deleting. Config
 - `data/pdfs/` is in .gitignore, won't be committed
 
 ## Consequences
-- `src/api/deps.py` — `_preserve_pdf()` moves file to storage dir
-- `src/config.py` — `PDF_STORAGE_DIR` setting (default: `data/pdfs`)
+- `src/api/deps.py` -- `_preserve_pdf()` moves file to storage dir
+- `src/config.py` -- `PDF_STORAGE_DIR` setting (default: `data/pdfs`)
 - Failed processing still preserves the PDF (might be re-queued)
 - Render deployment: needs persistent disk or S3 for production (Render ephemeral filesystem resets on deploy)

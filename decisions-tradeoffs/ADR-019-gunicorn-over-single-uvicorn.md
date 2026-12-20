@@ -13,7 +13,7 @@ Production deployment uses `gunicorn -w 2 -k uvicorn.workers.UvicornWorker`.
 - 2 workers = 2 independent Python processes, each with own event loop
 - Each worker handles async requests independently
 - If one worker is busy with OCR (process pool), others serve queries
-- 2 workers chosen for Render Starter tier (512MB RAM) — each worker + models ~200MB
+- 2 workers chosen for Render Starter tier (512MB RAM) -- each worker + models ~200MB
 
 ## Scaling Path
 - Render Standard ($25/mo, 2GB RAM) → 4 workers

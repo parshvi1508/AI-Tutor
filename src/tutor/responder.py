@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import TYPE_CHECKING, cast
 
 from openai import AsyncOpenAI
@@ -120,7 +121,7 @@ def finalize_response(response_text: str, chunks: list[RetrievalResult], tokens_
         grounding_status = "insufficient"
     elif grounding.has_ungrounded_citations or not citations:
         # Ungrounded citations were just stripped above, or the model cited
-        # nothing at all despite retrieved evidence being available — neither
+        # nothing at all despite retrieved evidence being available -- neither
         # case is verifiably "supported" (audit: mark unsupported or uncited
         # answers as partial, not supported).
         grounding_status = "partial"
@@ -141,8 +142,6 @@ def finalize_response(response_text: str, chunks: list[RetrievalResult], tokens_
 
 
 def _parse_structured_response(text: str) -> dict:
-    import re
-
     sections: dict[str, str | list[str] | None] = {
         "answer": "",
         "explanation": [],
