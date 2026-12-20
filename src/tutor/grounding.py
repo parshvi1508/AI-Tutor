@@ -119,11 +119,15 @@ _NEGATION_CUE = re.compile(
     re.IGNORECASE,
 )
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
-_NUMBER_PATTERN = re.compile(r"-?\d+(?:\.\d+)?%?")
+_NUMBER_PATTERN = re.compile(r"\b-?\d+(?:\.\d+)?%?\b")
 
 
-def _has_negation(text: str) -> bool:
-    return bool(_NEGATION_CUE.search(text))
+def _negation_parity(text: str) -> int:
+    """Odd/even count of negation cues, not just presence: "X does not
+    happen" (1 cue) flips polarity, but "it is not true that X does not
+    happen" (2 cues) cancels back to affirmative. A simple presence check
+    would wrongly flag the double negation as a polarity mismatch."""
+    return len(_NEGATION_CUE.findall(text)) % 2
 
 
 def _best_matching_sentence(claim: str, chunk_text: str) -> str:
@@ -326,7 +330,7 @@ async def check_grounding(
         evidence_sentence = _best_matching_sentence(claim, source_chunk.content)
         overlap = _content_overlap(claim, source_chunk.content)
 
-        if _has_negation(claim) != _has_negation(evidence_sentence):
+        if _negation_parity(claim) != _negation_parity(evidence_sentence):
             pending.append(
                 {
                     "citation": citation,
